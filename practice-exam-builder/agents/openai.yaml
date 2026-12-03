@@ -1,0 +1,3 @@
+interface:
+  display_name: "Tạo đề luyện từ tài liệu"
+  short_description: "Tạo đề luyện theo chương, mục hoặc phạm vi được chọn"
