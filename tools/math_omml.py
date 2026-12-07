@@ -7,11 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from lxml import etree
 
-try:
-    from . import docx_package
-except ImportError:
-    import docx_package
-
 M = 'http://schemas.openxmlformats.org/officeDocument/2006/math'
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 XML_NS = 'http://www.w3.org/XML/1998/namespace'
@@ -188,6 +183,7 @@ ACCENTS = {
     'vec': '\u20d7',
     'overrightarrow': '\u20d7',
     'overleftarrow': '\u20d6',
+    'overleftrightarrow': '\u20e1',
     'dot': '\u0307',
     'ddot': '\u0308',
     'dddot': '\u20db',
@@ -273,6 +269,36 @@ TEXT_STYLE_CMDS = {'text', 'textrm', 'mbox', 'hbox', 'textbf', 'textit'}
 MATH_FONT_CMDS = {
     'mathrm', 'operatorname', 'operatorname*', 'mathbf', 'boldsymbol',
     'bm', 'mathit', 'mathbb', 'mathcal', 'mathfrak', 'mathsf', 'mathtt',
+}
+
+NOT_CHAR_MAP = {
+    '=': '≠',
+    '<': '≮',
+    '>': '≯',
+}
+
+NOT_CMD_MAP = {
+    'in': '∉',
+    'ni': '∌',
+    'subset': '⊄',
+    'supset': '⊅',
+    'subseteq': '⊈',
+    'supseteq': '⊉',
+    'equiv': '≢',
+    'approx': '≉',
+    'sim': '≁',
+    'simeq': '≄',
+    'cong': '≇',
+    'parallel': '∦',
+    'mid': '∤',
+    'le': '≰',
+    'leq': '≰',
+    'ge': '≱',
+    'geq': '≱',
+    'prec': '⊀',
+    'succ': '⊁',
+    'exists': '∄',
+    '=': '≠',
 }
 
 _TAG_RE = re.compile(r'\\tag\*?\{([^{}]*)\}')
@@ -798,6 +824,15 @@ class _Parser:
         if tok is None:
             raise LatexParseError('Missing required argument at end of formula')
         if tok.kind == 'lbrace':
+            p1, p2 = self.peek(1), self.peek(2)
+            if (
+                p1 is not None and p1.kind == 'char' and p1.value == ','
+                and p2 is not None and p2.kind == 'rbrace'
+            ):
+                self.advance()
+                self.advance()
+                self.advance()
+                return _make_run(',', style.replace(normal=True, text_font=style.math_font))
             self.advance()
             nodes = self._parse_seq(style, stop_kinds={'rbrace'})
             if self.peek() is None or self.peek().kind != 'rbrace':
@@ -982,6 +1017,15 @@ class _Parser:
         if tok is None:
             return None
         if tok.kind == 'lbrace':
+            p1, p2 = self.peek(1), self.peek(2)
+            if (
+                p1 is not None and p1.kind == 'char' and p1.value == ','
+                and p2 is not None and p2.kind == 'rbrace'
+            ):
+                self.advance()
+                self.advance()
+                self.advance()
+                return _make_run(',', style.replace(normal=True, text_font=style.math_font))
             self.advance()
             inner = self._parse_seq(style, stop_kinds={'rbrace'})
             if self.peek() is None or self.peek().kind != 'rbrace':
@@ -1175,6 +1219,81 @@ class _Parser:
             box = _m_el('borderBox')
             box.append(_wrap_container('e', body, style))
             return box
+
+        if cmd in ('cancel', 'bcancel', 'xcancel'):
+            body = self._parse_arg(style)
+            box = _m_el('borderBox')
+            bpr = _m_el('borderBoxPr')
+            for prop in ('hideTop', 'hideBot', 'hideLeft', 'hideRight'):
+                bpr.append(_m_el(prop, {'val': '1'}))
+            if cmd in ('cancel', 'xcancel'):
+                bpr.append(_m_el('strikeBLTR', {'val': '1'}))
+            if cmd in ('bcancel', 'xcancel'):
+                bpr.append(_m_el('strikeTLBR', {'val': '1'}))
+            box.append(bpr)
+            box.append(_wrap_container('e', body, style))
+            return box
+
+        if cmd == 'substack':
+            open_tok = self.peek()
+            if open_tok is None or open_tok.kind != 'lbrace':
+                raise LatexParseError('Expected braced argument for \\substack')
+            self.advance()
+            rows = []
+            while True:
+                row_nodes = self._parse_seq(style, stop_kinds={'rbrace', 'nl'})
+                rows.append(_coalesce_runs(row_nodes))
+                cur = self.peek()
+                if cur is not None and cur.kind == 'nl':
+                    self.advance()
+                    self._read_optional_bracket_raw()
+                    continue
+                break
+            if self.peek() is None or self.peek().kind != 'rbrace':
+                raise LatexParseError(f'Unclosed "{{" starting at position {open_tok.pos}')
+            self.advance()
+            if len(rows) > 1 and not rows[-1]:
+                rows.pop()
+            m = _m_el('m')
+            m_pr = _m_el('mPr')
+            m_pr.append(_m_el('plcHide', {'val': '1'}))
+            mcs = _m_el('mcs')
+            mc = _m_el('mc')
+            mc_pr = _m_el('mcPr')
+            mc_pr.append(_m_el('count', {'val': '1'}))
+            mc_pr.append(_m_el('mcJc', {'val': 'center'}))
+            mc.append(mc_pr)
+            mcs.append(mc)
+            m_pr.append(mcs)
+            m.append(m_pr)
+            for row_nodes in rows:
+                mr = _m_el('mr')
+                mr.append(_wrap_container('e', row_nodes, style))
+                m.append(mr)
+            return m
+
+        if cmd == 'not':
+            nxt = self.peek()
+            if nxt is not None:
+                if nxt.kind == 'char' and nxt.value in NOT_CHAR_MAP:
+                    self.advance()
+                    return _make_run(NOT_CHAR_MAP[nxt.value], style)
+                if nxt.kind == 'cmd' and nxt.value in NOT_CMD_MAP:
+                    self.advance()
+                    return _make_run(NOT_CMD_MAP[nxt.value], style)
+            atom = self._parse_atom(style)
+            if (
+                atom is not None
+                and not isinstance(atom, list)
+                and etree.QName(atom).localname == 'r'
+            ):
+                t_el = atom.find(f'{{{M}}}t')
+                if t_el is not None and t_el.text:
+                    t_el.text = t_el.text[0] + '\u0338' + t_el.text[1:]
+                    return atom
+            if style.strict:
+                raise LatexParseError(f'Unsupported \\not target at position {tok.pos}')
+            return _make_run('\u0338', style)
 
         if cmd in ('phantom', 'hphantom', 'vphantom'):
             body = self._parse_arg(style)
@@ -1592,15 +1711,272 @@ def latex_to_omml_para(
     return para
 
 
+class _StyledRunWalker:
+    """Walk KaTeX/LaTeX tokens into plain Word-run (text, italic, script) tuples."""
+
+    def __init__(self, latex):
+        self.latex = latex
+        self.tokens = _tokenize(latex)
+        self.pos = 0
+
+    def peek(self, offset=0):
+        idx = self.pos + offset
+        return self.tokens[idx] if idx < len(self.tokens) else None
+
+    def advance(self):
+        tok = self.tokens[self.pos]
+        self.pos += 1
+        return tok
+
+    def walk_all(self):
+        runs = self._walk_seq(italic=True, script=None, stop_kinds=set())
+        return _coalesce_styled_runs(runs)
+
+    def _read_balanced_raw(self):
+        tok = self.peek()
+        if tok is None:
+            return ''
+        if tok.kind != 'lbrace':
+            self.advance()
+            return tok.value
+        start_idx = tok.pos + 1
+        depth = 0
+        while self.pos < len(self.tokens):
+            cur = self.advance()
+            if cur.kind == 'lbrace':
+                depth += 1
+            elif cur.kind == 'rbrace':
+                depth -= 1
+                if depth == 0:
+                    return self.latex[start_idx:cur.pos]
+        return self.latex[start_idx:]
+
+    def _read_optional_bracket_runs(self, *, italic, script):
+        tok = self.peek()
+        if tok is None or tok.kind != 'char' or tok.value != '[':
+            return None
+        self.advance()
+        runs = []
+        while self.pos < len(self.tokens):
+            cur = self.peek()
+            if cur.kind == 'char' and cur.value == ']':
+                self.advance()
+                return runs
+            runs.extend(self._walk_item(italic=italic, script=script))
+        return runs
+
+    def _walk_arg(self, *, italic, script, blackboard=False):
+        tok = self.peek()
+        if tok is None:
+            return []
+        if tok.kind == 'lbrace':
+            self.advance()
+            runs = self._walk_seq(italic=italic, script=script, stop_kinds={'rbrace'}, blackboard=blackboard)
+            if self.peek() and self.peek().kind == 'rbrace':
+                self.advance()
+            return runs
+        return self._walk_atom(italic=italic, script=script, blackboard=blackboard)
+
+    def _walk_seq(self, *, italic, script, stop_kinds, blackboard=False):
+        runs = []
+        while self.pos < len(self.tokens):
+            tok = self.peek()
+            if tok.kind in stop_kinds:
+                break
+            if tok.kind == 'nl':
+                self.advance()
+                self._read_optional_bracket_runs(italic=italic, script=script)
+                runs.append(('; ', False, script))
+                continue
+            if tok.kind == 'amp':
+                self.advance()
+                runs.append((' ', False, script))
+                continue
+            runs.extend(self._walk_item(italic=italic, script=script, blackboard=blackboard))
+        return runs
+
+    def _walk_item(self, *, italic, script, blackboard=False):
+        runs = self._walk_atom(italic=italic, script=script, blackboard=blackboard)
+        while self.peek() and self.peek().kind in ('sub', 'sup', 'prime'):
+            tok = self.advance()
+            if tok.kind == 'prime':
+                count = len(tok.value)
+                u = (count // 3) * '‴' + {0: '', 1: '′', 2: '″'}[count % 3]
+                runs.append((u, False, script))
+            elif tok.kind == 'sub':
+                runs.extend(self._walk_arg(italic=italic, script='sub'))
+            else:
+                runs.extend(self._walk_arg(italic=italic, script='sup'))
+        return runs
+
+    def _wrap_grouped(self, runs, script):
+        plain = ''.join(t for t, _, _ in runs)
+        if any(ch in plain for ch in ('+', '−', ' ', '=', '<', '>')):
+            return [('(', False, script), *runs, (')', False, script)]
+        return runs
+
+    def _walk_atom(self, *, italic, script, blackboard=False):
+        tok = self.peek()
+        if tok is None:
+            return []
+        if tok.kind == 'lbrace':
+            p1, p2 = self.peek(1), self.peek(2)
+            if (
+                p1 is not None and p1.kind == 'char' and p1.value == ','
+                and p2 is not None and p2.kind == 'rbrace'
+            ):
+                self.advance()
+                self.advance()
+                self.advance()
+                return [(',', False, script)]
+            self.advance()
+            runs = self._walk_seq(italic=italic, script=script, stop_kinds={'rbrace'}, blackboard=blackboard)
+            if self.peek() and self.peek().kind == 'rbrace':
+                self.advance()
+            return runs
+        if tok.kind == 'char':
+            self.advance()
+            ch = tok.value
+            if blackboard and ch in BLACKBOARD_CHARS:
+                return [(BLACKBOARD_CHARS[ch], False, script)]
+            if ch == '-' and italic:
+                return [('−', False, script)]
+            is_var = italic and ch.isascii() and ch.isalpha()
+            return [(ch, is_var, script)]
+        if tok.kind == 'prime':
+            self.advance()
+            count = len(tok.value)
+            u = (count // 3) * '‴' + {0: '', 1: '′', 2: '″'}[count % 3]
+            return [(u, False, script)]
+        if tok.kind in ('sub', 'sup'):
+            return []
+        if tok.kind == 'cmd':
+            return self._walk_command(italic=italic, script=script)
+        self.advance()
+        return []
+
+    def _walk_command(self, *, italic, script):
+        cmd = self.advance().value
+        if cmd in SPACING_COMMANDS:
+            val = SPACING_COMMANDS[cmd]
+            return [(val, False, script)] if val else []
+        if cmd in TEXT_STYLE_CMDS:
+            raw = self._read_balanced_raw()
+            out = []
+            i = 0
+            while i < len(raw):
+                if raw[i] == '$' and (i == 0 or raw[i - 1] != '\\'):
+                    end = _find_closing_dollar(raw, i + 1)
+                    if end != -1:
+                        out.extend(_StyledRunWalker(raw[i + 1:end]).walk_all())
+                        i = end + 1
+                        continue
+                out.append((raw[i], cmd == 'textit', script))
+                i += 1
+            return out
+        if cmd in MATH_FONT_CMDS:
+            if cmd == 'mathbb':
+                return self._walk_arg(italic=False, script=script, blackboard=True)
+            is_italic = cmd in ('mathit', 'boldsymbol', 'bm')
+            return self._walk_arg(italic=is_italic, script=script)
+        if cmd == 'textcolor':
+            self._read_balanced_raw()
+            return self._walk_arg(italic=italic, script=script)
+        if cmd in ('frac', 'dfrac', 'tfrac', 'cfrac'):
+            num = self._wrap_grouped(self._walk_arg(italic=italic, script=script), script)
+            den = self._wrap_grouped(self._walk_arg(italic=italic, script=script), script)
+            return [*num, ('/', False, script), *den]
+        if cmd in ('binom', 'dbinom', 'tbinom'):
+            num = self._walk_arg(italic=italic, script=script)
+            den = self._walk_arg(italic=italic, script=script)
+            return [('C(', False, script), *num, (', ', False, script), *den, (')', False, script)]
+        if cmd == 'sqrt':
+            deg = self._read_optional_bracket_runs(italic=italic, script='sup')
+            expr = self._wrap_grouped(self._walk_arg(italic=italic, script=script), script)
+            return [*(deg or []), ('√', False, script), *expr]
+        if cmd in NARY_OPERATORS:
+            return [(NARY_OPERATORS[cmd][0], False, script)]
+        if cmd in LIMIT_FUNCTIONS:
+            return [(LIMIT_FUNCTIONS[cmd], False, script)]
+        if cmd in UPRIGHT_FUNCTIONS:
+            return [(cmd, False, script)]
+        if cmd in ('left', 'right', 'middle') or cmd in SIZING_PREFIXES:
+            nxt = self.peek()
+            if nxt is not None and nxt.kind in ('char', 'cmd'):
+                self.advance()
+                if nxt.kind == 'cmd' and nxt.value == '|':
+                    return [('‖', False, script)]
+                dch = DELIM_CHARS.get(nxt.value, nxt.value)
+                return [(dch, False, script)] if dch else []
+            return []
+        if cmd in ACCENTS:
+            body = self._walk_arg(italic=italic, script=script)
+            if body:
+                txt, it, sc = body[-1]
+                body[-1] = (txt + ACCENTS[cmd], it, sc)
+            return body
+        if cmd == 'overline':
+            body = self._walk_arg(italic=italic, script=script)
+            return [(t + '\u0304' if len(t) == 1 else t, it, sc) for t, it, sc in body]
+        if cmd == 'not':
+            nxt = self.peek()
+            if nxt is not None:
+                if nxt.kind == 'char' and nxt.value in NOT_CHAR_MAP:
+                    self.advance()
+                    return [(NOT_CHAR_MAP[nxt.value], False, script)]
+                if nxt.kind == 'cmd' and nxt.value in NOT_CMD_MAP:
+                    self.advance()
+                    return [(NOT_CMD_MAP[nxt.value], False, script)]
+            return [('\u0338', False, script)]
+        if cmd in ('limits', 'nolimits', 'displaystyle', 'textstyle', 'scriptstyle', 'scriptscriptstyle'):
+            return []
+        if cmd in MATH_SYMBOLS:
+            return [(MATH_SYMBOLS[cmd], False, script)]
+        if cmd in ('begin', 'end'):
+            self._read_balanced_raw()
+            return []
+        return [(cmd, False, script)]
+
+
+def _coalesce_styled_runs(runs):
+    merged = []
+    for text, italic, script in runs:
+        if not text:
+            continue
+        if merged and merged[-1][1] == italic and merged[-1][2] == script:
+            merged[-1] = (merged[-1][0] + text, italic, script)
+        else:
+            merged.append((text, italic, script))
+    return merged
+
+
+def latex_to_styled_runs(latex):
+    """Compile KaTeX/LaTeX math into styled plain Word-run tuples (text, italic, script)."""
+    latex_to_omml(latex, strict=True)
+    cleaned, _ = extract_tag(latex.strip())
+    return _StyledRunWalker(cleaned).walk_all()
+
+
 # ---------------------------------------------------------------------------
 # CLI entrypoint (`vndocs math`)
 # ---------------------------------------------------------------------------
 
+def _ensure_utf8_stdio():
+    """Reconfigure stdout/stderr to UTF-8 to avoid Windows cp1252 print errors."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding='utf-8', errors='replace')
+            except (AttributeError, ValueError, OSError):
+                pass
+
+
 def main(argv=None):
-    """CLI entrypoint for `vndocs math`."""
-    docx_package.ensure_utf8_stdio()
+    """CLI entrypoint for `math_omml.py`."""
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(
-        prog='vndocs math',
+        prog='math_omml.py',
         description='Convert or validate KaTeX/LaTeX math formulas as native Word OMML.',
     )
     parser.add_argument('latex', help='LaTeX / KaTeX expression (without outer $...$)')
@@ -1630,20 +2006,37 @@ def main(argv=None):
 
     if args.docx:
         from docx import Document
-        try:
-            from . import build_docx
-        except ImportError:
-            import build_docx
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.oxml.ns import qn
+        from docx.shared import Mm, Pt, RGBColor
 
         out = Path(args.docx)
         if out.suffix.lower() != '.docx':
             parser.error('--docx output path must end with .docx')
         doc = Document()
-        build_docx.setup_document(doc, profile='academic')
-        build_docx.add_math(
-            doc, args.latex, display=args.display, number=number,
-            align=args.align, size_pt=args.size_pt,
-        )
+        section = doc.sections[0]
+        section.page_width, section.page_height = Mm(210), Mm(297)
+        section.left_margin = section.right_margin = Mm(18)
+        section.top_margin = section.bottom_margin = Mm(16)
+        normal = doc.styles['Normal']
+        normal.font.name = 'Times New Roman'
+        normal.font.size = Pt(12)
+        normal.font.color.rgb = RGBColor(0, 0, 0)
+        rfonts = normal.element.get_or_add_rPr().rFonts
+        rfonts.set(qn('w:eastAsia'), 'Times New Roman')
+        rfonts.set(qn('w:cs'), 'Times New Roman')
+
+        paragraph = doc.add_paragraph()
+        if args.display:
+            align_map = {
+                'left': WD_ALIGN_PARAGRAPH.LEFT,
+                'center': WD_ALIGN_PARAGRAPH.CENTER,
+                'right': WD_ALIGN_PARAGRAPH.RIGHT,
+            }
+            paragraph.alignment = align_map[args.align]
+        paragraph._p.append(elem)
+        if number:
+            paragraph.add_run(f'  {number}')
         out.parent.mkdir(parents=True, exist_ok=True)
         doc.save(out)
         print(json.dumps({

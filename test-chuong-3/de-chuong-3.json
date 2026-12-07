@@ -45,7 +45,7 @@
           ]
         },
         {
-          "text": "Trong $\\mathbb{R}^3$, đặt $U=\\operatorname{span}\\{(1,1,0),(0,1,1)\\}$. Vectơ nào là một cơ sở của $U^\\perp$(tức cơ sở gồm một vectơ)?",
+          "text": "Trong $\\mathbb{R}^3$, đặt $U=\\operatorname{span}\\{(1,1,0),(0,1,1)\\}$. Vectơ nào là một cơ sở của $U^\\perp$ (tức cơ sở gồm một vectơ)?",
           "options": [
             "$(1,1,1)$",
             "$(1,0,-1)$",

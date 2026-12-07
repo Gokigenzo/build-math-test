@@ -31,20 +31,30 @@ Lưu JSON UTF-8 từ đề đã rà đáp án. Chỉ đưa nội dung dành cho 
 }
 ```
 
-- Profile `practice` nhận 1–4 phần. Mỗi phần có `type`, danh sách `questions` và có thể đặt `instruction`. Dùng `instructions` ở cấp đề cho quy ước chung. Các loại hợp lệ gồm `choice`, `true_false`, `short` và `written`. Mỗi câu có `text` và có thể thêm `image` trỏ tới tệp ảnh tương đối với JSON, hoặc `table` là mảng các hàng với số cột bằng nhau. Hàng đầu của `table` là tiêu đề. Dùng `after_table` cho yêu cầu làm bài đặt sau bảng.
-- `choice` và `true_false` có đúng bốn mục trong `options`. `short` và `written` chỉ chứa yêu cầu làm bài. Dùng `$...$` hoặc `\\(...\\)` cho công thức. Trong JSON, nhân đôi dấu gạch ngược của lệnh LaTeX.
+- Profile `practice` nhận 1–4 phần. Mỗi phần có `type`, danh sách `questions` và có thể đặt `instruction` (hỗ trợ công thức LaTeX inline). Dùng `instructions` ở cấp đề cho quy ước chung. Các loại hợp lệ gồm `choice`, `true_false`, `short` và `written`. Mỗi câu có `text` và có thể thêm:
+  - `image` trỏ tới tệp ảnh tương đối với JSON (nằm trong thư mục chứa JSON hoặc thư mục con), tùy chọn `image_width_mm` (10–170 mm; mặc định tự điều chỉnh trong khoảng 25–90 mm theo độ phân giải ảnh) và `image_caption` (chú thích in nghiêng dưới ảnh).
+  - `table` là mảng các hàng với số cột bằng nhau (mỗi ô là chuỗi; hàng đầu là tiêu đề). Dùng `after_table` (chỉ khi có `table`) cho yêu cầu làm bài đặt sau bảng.
+- `choice` và `true_false` có đúng bốn mục trong `options` (phương án `choice` ngắn sẽ tự động xếp 4 cột hoặc 2×2 bằng tab stops). `short` và `written` không có `options`. Dùng `$...$` hoặc `\\(...\\)` cho công thức inline, `$$...$$` hoặc `\\[...\\]` cho công thức display căn giữa trên dòng riêng. Trong JSON, nhân đôi dấu gạch ngược của lệnh LaTeX. Xem đặc tả đầy đủ tại [exam.schema.json](exam.schema.json).
 - Profile `thpt-math` dùng 90 phút và đúng 3 phần theo thứ tự: 12 câu nhiều lựa chọn, 4 câu đúng/sai với 4 ý mỗi câu, 6 câu trả lời ngắn. Cấu trúc này dùng cho đề mô phỏng Toán theo mẫu năm 2025. Đề luyện theo chương chọn `practice` để giữ số câu và thời lượng phù hợp.
 
 ## Chạy công cụ
 
-Từ thư mục gốc của dự án:
+Từ thư mục gốc của dự án (dùng `python` trên Windows hoặc `python3` / Python trong virtualenv trên Linux/macOS):
 
-```powershell
-python -m pip install -r tools/requirements.txt
-python -B tools/export_exam.py exam.json exam.pdf --preview preview
+```bash
+python3 -m pip install -r tools/requirements.txt
+python3 -B tools/export_exam.py exam.json exam.pdf --preview preview
 ```
 
-CLI dựng bố cục và công thức, kết xuất PDF bằng GenOffice hoặc LibreOffice cục bộ và tạo PNG khi có `--preview`. Công cụ tự tìm GenOffice trước rồi đến LibreOffice. Dùng `--renderer genoffice` để chỉ định GenOffice hoặc truyền đường dẫn tới `soffice` để chọn LibreOffice. Đổi đuôi đầu ra sang `.docx` nếu cần bản chỉnh sửa.
+CLI dựng bố cục và công thức, tự tìm GenOffice (trong `PATH` hoặc đường dẫn cài đặt mặc định như `/opt/GenOffice/resources/cli/genoffice` trên Linux) rồi đến LibreOffice (`soffice`/`libreoffice`), kết xuất PDF, hậu kiểm cấu trúc trang/bảng và tạo PNG khi có `--preview`. Dùng `--renderer genoffice` hoặc truyền đường dẫn tới CLI `genoffice` / `soffice` để chỉ định trình kết xuất. Đổi đuôi đầu ra sang `.docx` nếu cần bản chỉnh sửa.
+
+- **Môi trường & font:** Bản in dùng khổ A4 với font serif `Times New Roman` (trên Linux thường ánh xạ sang `Liberation Serif`).
+- **Lưu ý trình kết xuất GenOffice 0.11.0:** Công thức `\cancel`, `\bcancel`, `\xcancel` được biên dịch thành `<m:borderBox>` chuẩn Word/LibreOffice OMML trong `.docx`, nhưng engine PDF của GenOffice 0.11.0 hiện bỏ qua nét gạch chéo của `<m:borderBox>` khi xuất PDF.
+- **Chạy kiểm thử tự động:**
+
+```bash
+python3 -B -m unittest discover -s tests -v
+```
 
 Mở ảnh của từng trang. Đối chiếu dấu tiếng Việt, chỉ số, phân số, ký hiệu, hình và bảng với đề nguồn. Kiểm tra đủ câu, phương án, mã đề, tổng số trang và dòng kết thúc. Khi sửa đề, kết xuất lại từ JSON.
 

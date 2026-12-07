@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "exam.schema.json",
+  "title": "Practice Exam Input JSON",
+  "description": "Schema dữ liệu đề thi/đề luyện đầu vào cho tools/export_exam.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject", "minutes", "parts"],
+  "properties": {
+    "profile": {
+      "type": "string",
+      "enum": ["practice", "thpt-math"],
+      "default": "practice",
+      "description": "Cấu hình dàn trang: practice (đề luyện linh hoạt) hoặc thpt-math (đề mô phỏng tốt nghiệp THPT 90 phút)."
+    },
+    "title": {
+      "type": "string",
+      "description": "Tiêu đề đề (mặc định 'ĐỀ LUYỆN TẬP' với profile practice)."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Tên môn học hoặc mã môn."
+    },
+    "minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Thời gian làm bài (phút)."
+    },
+    "code": {
+      "type": "string",
+      "description": "Mã đề (hiển thị trong khung ở đầu đề và ở chân trang)."
+    },
+    "instructions": {
+      "type": "string",
+      "description": "Hướng dẫn hoặc quy ước chung ở đầu đề (hỗ trợ LaTeX)."
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/part"
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "profile": { "const": "thpt-math" }
+    },
+    "required": ["profile"]
+  },
+  "then": {
+    "properties": {
+      "minutes": { "const": 90 },
+      "parts": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "prefixItems": [
+          {
+            "properties": {
+              "type": { "const": "choice" },
+              "questions": { "minItems": 12, "maxItems": 12 }
+            }
+          },
+          {
+            "properties": {
+              "type": { "const": "true_false" },
+              "questions": { "minItems": 4, "maxItems": 4 }
+            }
+          },
+          {
+            "properties": {
+              "type": { "const": "short" },
+              "questions": { "minItems": 6, "maxItems": 6 }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "questions"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["choice", "true_false", "short", "written"]
+        },
+        "instruction": {
+          "type": "string",
+          "description": "Hướng dẫn riêng cho phần này (hỗ trợ LaTeX inline)."
+        },
+        "questions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/question"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": { "enum": ["choice", "true_false"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "questions": {
+                "items": {
+                  "required": ["options"],
+                  "properties": {
+                    "options": {
+                      "type": "array",
+                      "minItems": 4,
+                      "maxItems": 4
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": { "enum": ["short", "written"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "questions": {
+                "items": {
+                  "properties": {
+                    "options": {
+                      "type": "array",
+                      "maxItems": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "table": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "after_table": {
+          "type": "string",
+          "description": "Yêu cầu làm bài đặt ngay sau bảng."
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Đường dẫn ảnh tương đối với tệp JSON."
+        },
+        "image_width_mm": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 170,
+          "description": "Chiều rộng ảnh tính theo mm (10–170)."
+        },
+        "image_caption": {
+          "type": "string",
+          "description": "Chú thích in nghiêng bên dưới ảnh (hỗ trợ LaTeX inline)."
+        }
+      },
+      "dependentRequired": {
+        "after_table": ["table"],
+        "image_width_mm": ["image"],
+        "image_caption": ["image"]
+      }
+    }
+  }
+}
