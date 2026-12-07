@@ -1,3 +1,4 @@
 interface:
   display_name: "Tạo đề luyện từ tài liệu"
-  short_description: "Tạo đề luyện theo chương, mục hoặc phạm vi được chọn"
+  short_description: "Tạo đề luyện và xuất tệp PDF kèm đáp án riêng"
+  default_prompt: "Tạo đề luyện từ tài liệu tôi cung cấp, chạy công cụ xuất PDF và gửi liên kết đến tệp đề cùng đáp án riêng."

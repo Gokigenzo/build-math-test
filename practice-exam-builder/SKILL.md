@@ -1,9 +1,17 @@
 ---
 name: practice-exam-builder
-description: Tạo bộ đề luyện theo chương, mục, trang, slide hoặc chủ đề từ PDF, DOCX và PPTX do người dùng cung cấp. Dùng khi cần đề luyện tính toán áp dụng công thức, bài thực hành, đề mô phỏng hoặc đề ôn lý thuyết theo yêu cầu, đặc biệt cho Toán, Lập trình, Phân tích thống kê dữ liệu và Cơ sở dữ liệu.
+description: Tạo và xuất tệp PDF đề luyện theo chương, mục, trang, slide hoặc chủ đề từ tài liệu người dùng cung cấp. Mặc định chạy công cụ xuất PDF, gửi liên kết tệp và lưu đáp án riêng.
 ---
 
 # Tạo đề luyện từ tài liệu
+
+## Đầu ra mặc định
+
+Khi người dùng yêu cầu tạo đề, hãy **tạo tệp PDF thực tế trong thư mục làm việc và gửi liên kết mở tệp**. Áp dụng cả khi người dùng chỉ gọi skill, đính kèm tài liệu hoặc chỉ định chương mà không nhắc đến PDF. Nếu người dùng yêu cầu định dạng khác hoặc chỉ muốn nội dung trong chat, làm theo yêu cầu đó.
+
+Sau khi kiểm tra đề và đáp án, lưu phần dành cho thí sinh thành JSON UTF-8. Trong bản cài riêng, chạy `python -B <thư-mục-skill>/tools/export_exam.py <đề.json> <đề.pdf> --preview <thư-mục-ảnh>` và đọc `references/pdf-export.md` trong cùng thư mục. Trong repo build-math-test, nếu bản skill nằm ở thư mục con, dùng `tools/export_exam.py` và `references/pdf-export.md` ở thư mục gốc của repo. Ưu tiên cấu hình `practice` cho đề theo tài liệu và `thpt-math` cho đề mô phỏng Toán tốt nghiệp THPT đầy đủ.
+
+Kiểm tra tệp PDF đã được tạo, mở ảnh các trang để rà nội dung và bố cục rồi đính kèm hoặc liên kết đến PDF trong câu trả lời. Lưu đáp án, lời giải và vị trí tài liệu nguồn vào tệp riêng. Nếu lệnh xuất gặp lỗi, kiểm tra phụ thuộc trong `tools/requirements.txt`, chọn trình kết xuất có sẵn và chạy lại. Chỉ báo chưa xuất được PDF khi đã xác định lỗi còn cản trở.
 
 Tạo đề theo phần người dùng chọn. Dùng tài liệu môn học làm căn cứ về kiến thức, ký hiệu và điều kiện áp dụng. Dùng [chuẩn câu hỏi MAI391](references/question-standard.md) để tạo biến thể tính toán và phương án nhiễu từ lỗi làm bài. Chuẩn này đã được lưu dưới dạng mô tả trong skill, nên có thể dùng khi không có PDF mẫu.
 
@@ -25,4 +33,4 @@ Tạo đề theo phần người dùng chọn. Dùng tài liệu môn học làm
 
 - Giải độc lập từng câu và kiểm tra lại công thức, dữ liệu, đáp án, ký hiệu và đơn vị. Với trắc nghiệm một đáp án, xác minh đúng một lựa chọn. Các phương án sai phải phân biệt được và nên bắt nguồn từ lỗi có thật. Với câu nhiều đáp án, ghi rõ cách chọn.
 - Với bài thực hành, kiểm tra đầu vào, đầu ra, ca biên và kết quả mong đợi. Chạy mã hoặc truy vấn trên dữ liệu nhỏ trong môi trường thích hợp khi khả thi. Nếu chỉ kiểm tra bằng suy luận, mô tả đúng mức kiểm tra đó.
-- Mặc định giao đề trước, rồi mới đến đáp án và hướng dẫn chấm. Câu thực hành nên có tiêu chí chấm theo từng phần. Với bài tính, ghi công thức hoặc quy trình, bước thế số hay biến đổi quyết định và kết quả tường minh. Ghi đơn vị hoặc mức làm tròn khi có liên quan. Kèm bảng đối chiếu câu hoặc nhóm câu với vị trí trong tài liệu, đặt sau phần đề để tránh gợi ý khi làm. Theo yêu cầu của người dùng nếu họ muốn giấu đáp án, dùng ngôn ngữ khác hoặc xuất riêng thành tệp. Chọn workflow tạo tệp tương ứng khi người dùng chỉ định định dạng.
+- Thực hiện bước xuất PDF ở mục Đầu ra mặc định trước khi trả lời. Lưu đáp án, hướng dẫn chấm và bảng đối chiếu nguồn vào tệp riêng. Với bài tính, ghi công thức, bước thế số, kết quả, đơn vị và mức làm tròn nếu có.
