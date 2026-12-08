@@ -163,7 +163,7 @@ Thông số schema JSON chi tiết xem tại [references/exam.schema.json](refer
   ```
   *(Bộ test hiện gồm `14` test case trong `tests/test_export_exam.py` và `tests/test_math_omml.py`, bao gồm kiểm tra schema, OMML XML, dàn trang DOCX và tích hợp xuất PDF thật).*
 - **Báo lỗi và đóng góp:** Mở issue hoặc gửi Pull Request tại [Gokigenzo/build-math-test](https://github.com/Gokigenzo/build-math-test/issues).
-- **Hướng nghiên cứu & lộ trình đóng góp ([docs/ROADMAP.md](docs/ROADMAP.md)):** Tổng hợp 14 bài báo nghiên cứu (2023–2026) và 3 giai đoạn phát triển mở cho cộng đồng:
+- **Hướng nghiên cứu & lộ trình đóng góp ([contributor/ROADMAP.md](contributor/ROADMAP.md)):** Tổng hợp 14 bài báo nghiên cứu (2023–2026) và 3 giai đoạn phát triển mở cho cộng đồng:
   - *Giai đoạn 1 (`v0.2` — Độ tin cậy & CI):* Thêm `LICENSE` gốc, GitHub Actions CI, `tools/verify_exam.py` kiểm chứng toán học bằng SymPy (*SymCode* / *MathQ-Verify*), tạo phương án nhiễu Error-First (*DiVERT* / *Overgenerate-and-Rank*) và rubric thang điểm lồi Phần II THPT 2025 (*THPT-Ladder*).
   - *Giai đoạn 2 (`v0.3` — Master JSON, Ma trận & Hình vẽ):* Hợp nhất đề–đáp án trong `exam-master.json`, ma trận đặc tả `blueprint.json` (*V-Math*), trộn đa mã đề đẳng cấu `0101`–`0104` (*GSM-Symbolic*) và `tools/render_figure.py` vẽ đồ thị/hình học (*DeTikZify*).
   - *Giai đoạn 3 (`v0.4+` — Benchmark & Phát hành):* Bộ đánh giá 3 nhánh độc lập trong `evals/` (*SkillsBench*) và đóng gói Release ZIP.
@@ -175,8 +175,9 @@ Thông số schema JSON chi tiết xem tại [references/exam.schema.json](refer
 build-math-test/
 ├── README.md                                  # Tài liệu chính (Tiếng Việt / English)
 ├── SKILL.md                                   # Điểm vào skill `build-math-test`
+├── contributor/
+│   └── ROADMAP.md                             # Phân tích Domain/Aim, 14 bài báo & lộ trình 3 giai đoạn
 ├── docs/
-│   ├── ROADMAP.md                             # Phân tích Domain/Aim, 14 bài báo & lộ trình 3 giai đoạn
 │   └── images/
 │       ├── de-chuong-3-p1.png                 # Ảnh xem trước trang 1 đề mẫu Chương 3
 │       └── de-chuong-3-p2.png                 # Ảnh xem trước trang 2 đề mẫu Chương 3
@@ -303,7 +304,7 @@ See [references/exam.schema.json](references/exam.schema.json) and [references/p
 
 - **Stack:** Python `3.10+`, `python-docx`, `PyMuPDF`, `lxml`, `unittest`, GenOffice / LibreOffice.
 - **Run tests:** `python -B -m unittest discover -s tests -v` (`14/14` tests passing).
-- **Research & Contributor Roadmap ([docs/ROADMAP.md](docs/ROADMAP.md)):** Synthesizes 14 peer-reviewed / arXiv papers (2023–2026) into three open contributor tracks:
+- **Research & Contributor Roadmap ([contributor/ROADMAP.md](contributor/ROADMAP.md)):** Synthesizes 14 peer-reviewed / arXiv papers (2023–2026) into three open contributor tracks:
   - *Phase 1 (`v0.2`):* Root `LICENSE`, GitHub Actions CI, sandboxed SymPy math verifier (`tools/verify_exam.py` via *SymCode* / *MathQ-Verify*), Error-First misconception distractors (*DiVERT*), and 2025 MOET convex Part II scoring rubrics (*THPT-Ladder*).
   - *Phase 2 (`v0.3`):* Unified `exam-master.json` splitter, `blueprint.json` specification matrix (*V-Math*), parametric multi-code shuffling (*GSM-Symbolic*), and programmatic figure rendering (`tools/render_figure.py`).
   - *Phase 3 (`v0.4+`):* 3-arm isolated evaluation harness in `evals/` (*SkillsBench*) and packaged skill releases.
