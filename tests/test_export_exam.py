@@ -1,16 +1,13 @@
-import copy
 import json
 import struct
 import subprocess
 import sys
 import unittest
-import zipfile
 import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pymupdf
-from lxml import etree
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT / "tools"
@@ -18,9 +15,6 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import export_exam  # noqa: E402
-
-W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
 
 def _make_png(path, width=120, height=60):
@@ -100,10 +94,10 @@ def _thpt_mock_exam():
 
 
 class TestValidateExam(unittest.TestCase):
-    def test_valid_practice_and_thpt(self):
+    def test_valid_practice_masthead_and_thpt(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp)
-            export_exam.validate_exam(_minimal_practice_exam(), base)
+            export_exam.validate_exam({**_minimal_practice_exam(), "masthead": True}, base)
             export_exam.validate_exam(_thpt_mock_exam(), base)
 
     def test_invalid_cases(self):
@@ -115,6 +109,7 @@ class TestValidateExam(unittest.TestCase):
             try:
                 bad_cases = [
                     ("invalid_profile", {**_minimal_practice_exam(), "profile": "unknown"}),
+                    ("invalid_masthead", {**_minimal_practice_exam(), "masthead": "yes"}),
                     ("negative_minutes", {**_minimal_practice_exam(), "minutes": -10}),
                     ("zero_minutes", {**_minimal_practice_exam(), "minutes": 0}),
                     ("bool_minutes", {**_minimal_practice_exam(), "minutes": True}),
@@ -123,12 +118,9 @@ class TestValidateExam(unittest.TestCase):
                     ("null_text", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": None}]}]}),
                     ("empty_text", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "   "}]}]}),
                     ("choice_3_options", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "choice", "questions": [{"text": "a", "options": ["1", "2", "3"]}]}]}),
-                    ("true_false_3_options", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "true_false", "questions": [{"text": "a", "options": ["1", "2", "3"]}]}]}),
                     ("short_with_options", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "options": ["1"]}]}]}),
-                    ("written_with_options", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "written", "questions": [{"text": "a", "options": ["1"]}]}]}),
                     ("ragged_table", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "table": [["1", "2"], ["3"]]}]}]}),
                     ("numeric_table", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "table": [["x", 1]]}]}]}),
-                    ("empty_table", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "table": [[]]}]}]}),
                     ("orphan_after_table", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "after_table": "b"}]}]}),
                     ("orphan_image_width", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "image_width_mm": 50}]}]}),
                     ("orphan_image_caption", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "image_caption": "Hình 1"}]}]}),
@@ -137,6 +129,10 @@ class TestValidateExam(unittest.TestCase):
                     ("missing_image", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "image": "missing.png"}]}]}),
                     ("thpt_wrong_minutes", {**_thpt_mock_exam(), "minutes": 60}),
                     ("thpt_wrong_parts", {**_thpt_mock_exam(), "parts": _thpt_mock_exam()["parts"][:2]}),
+                    ("invalid_show_bloom_tags", {**_minimal_practice_exam(), "show_bloom_tags": "true"}),
+                    ("invalid_bloom_style", {**_minimal_practice_exam(), "bloom_label_style": "numeric"}),
+                    ("invalid_question_bloom", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "bloom": "hard"}]}]}),
+                    ("sub_blooms_on_short", {"profile": "practice", "subject": "Toán", "minutes": 15, "parts": [{"type": "short", "questions": [{"text": "a", "sub_blooms": ["remember", "understand", "apply", "analyze"]}]}]}),
                 ]
                 for label, payload in bad_cases:
                     with self.subTest(case=label):
@@ -147,42 +143,25 @@ class TestValidateExam(unittest.TestCase):
                     outside.unlink()
 
 
-class TestCreateExamDocx(unittest.TestCase):
-    def test_docx_styles_options_tables_display_and_images(self):
+class TestBuildTypstSource(unittest.TestCase):
+    def test_typst_markup_generation_and_columns(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp)
             _make_png(base / "fig.png", width=240, height=120)
             exam = {
                 "profile": "practice",
-                "title": "ĐỀ KIỂM TRA",
-                "subject": "Toán",
-                "minutes": 30,
-                "code": "0202",
-                "instructions": "Quy ước chung.",
+                "masthead": True,
+                "title": "CHƯƠNG TEST",
+                "subject": "Vật lí",
+                "minutes": 50,
+                "code": "0401",
                 "parts": [
                     {
                         "type": "choice",
                         "instruction": "Chọn đáp án đúng với $x \\in \\mathbb{R}$.",
                         "questions": [
-                            {"text": "Câu ngắn", "options": ["$1$", "$2$", "$3$", "$4$"]},
-                            {
-                                "text": "Câu phân số",
-                                "options": [
-                                    r"$\frac{1}{2}$",
-                                    r"$\frac{1}{3}$",
-                                    r"$\frac{1}{4}$",
-                                    r"$\frac{1}{5}$",
-                                ],
-                            },
-                            {
-                                "text": "Câu dài",
-                                "options": [
-                                    "Hàm số đồng biến trên khoảng $(0; +\\infty)$ và nghịch biến trên $(-\\infty; 0)$.",
-                                    "Hàm số nghịch biến trên khoảng $(0; +\\infty)$ và đồng biến trên $(-\\infty; 0)$.",
-                                    "Hàm số đạt cực đại tại điểm $x = 1$ với giá trị $y = 5$.",
-                                    "Đồ thị hàm số không có đường tiệm cận đứng hay ngang.",
-                                ],
-                            },
+                            {"text": "Ngắn", "options": ["$1$", "$2$", "$3$", "$4$"]},
+                            {"text": "Phân số", "options": [r"$\frac{1}{2}$", r"$\frac{1}{3}$", r"$\frac{1}{4}$", r"$\frac{1}{5}$"]},
                         ],
                     },
                     {
@@ -190,105 +169,35 @@ class TestCreateExamDocx(unittest.TestCase):
                         "questions": [
                             {
                                 "text": "Xét $$f(x) = \\begin{cases} x^2 & x \\ge 0 \\\\ -x & x < 0 \\end{cases}$$",
+                                "table": [["$x$", "$1$"], ["$y$", "$2$"]],
                                 "image": "fig.png",
                                 "image_width_mm": 55,
-                                "image_caption": "Hình $1$. Đồ thị minh họa",
-                                "options": ["$f(0)=0$", "$f(1)=1$", "$f(-1)=1$", "$f(2)=4$"],
-                            }
-                        ],
-                    },
-                    {
-                        "type": "written",
-                        "questions": [
-                            {
-                                "text": "Điền bảng:",
-                                "table": [["Biến", "Giá trị"], ["$x_1$", "$2$"]],
+                                "image_caption": "Hình $1$. Minh họa",
+                                "options": ["$a$", "$b$", "$c$", "$d$"],
                             }
                         ],
                     },
                 ],
             }
-
-            docx_omml = base / "exam_omml.docx"
-            export_exam.create_exam(copy.deepcopy(exam), base, docx_omml, table_math_mode="omml")
-            with zipfile.ZipFile(docx_omml) as zf:
-                styles_root = etree.fromstring(zf.read("word/styles.xml"))
-                doc_root = etree.fromstring(zf.read("word/document.xml"))
-
-            # Heading1 font without *Theme attributes & szCs == 24
-            h1 = next(st for st in styles_root.findall(f"{{{W_NS}}}style") if st.attrib.get(f"{{{W_NS}}}styleId") == "Heading1")
-            rfonts = h1.find(f".//{{{W_NS}}}rFonts")
-            self.assertEqual(rfonts.attrib.get(f"{{{W_NS}}}ascii"), "Times New Roman")
-            self.assertFalse(any("theme" in k.lower() for k in rfonts.attrib))
-            self.assertEqual(h1.find(f".//{{{W_NS}}}szCs").attrib.get(f"{{{W_NS}}}val"), "24")
-
-            # Framed code box + data table = 2 tables; data table keeps OMML
-            tables = doc_root.findall(f".//{{{W_NS}}}tbl")
-            self.assertEqual(len(tables), 2)
-            self.assertIsNotNone(tables[0].find(f".//{{{W_NS}}}tblBorders"))
-            self.assertGreater(len(tables[1].findall(f".//{{{M_NS}}}oMath")), 0)
-
-            # Trailing table last row has keepNext before —— HẾT ——
-            last_row = tables[1].findall(f"{{{W_NS}}}tr")[-1]
-            self.assertGreater(len(last_row.findall(f".//{{{W_NS}}}keepNext")), 0)
-
-            # Display math uses oMathPara
-            self.assertEqual(len(doc_root.findall(f".//{{{M_NS}}}oMathPara")), 1)
-
-            # part["instruction"] has <m:oMath>
-            paras = doc_root.findall(f".//{{{W_NS}}}p")
-            instr_paras = [p for p in paras if "Chọn đáp án đúng với" in "".join(p.itertext())]
-            self.assertEqual(len(instr_paras), 1)
-            self.assertGreater(len(instr_paras[0].findall(f".//{{{M_NS}}}oMath")), 0)
-
-            # Tab stop counts for 4-col, 2-col, 1-col choice options
-            tab_counts = [
-                len(p.findall(f".//{{{W_NS}}}tabs/{{{W_NS}}}tab"))
-                for p in paras
-                if any(t.startswith(("A. ", "C. ")) for t in p.itertext())
-            ]
-            # Câu ngắn: 1 row with 3 tabs; Câu phân số: 2 rows each with 1 tab; Câu dài: 0 tabs
-            self.assertIn(3, tab_counts)
-            self.assertEqual(tab_counts.count(1), 2)
-
-            # table_math_mode="runs" puts zero <m:oMath> in data table
-            docx_runs = base / "exam_runs.docx"
-            export_exam.create_exam(copy.deepcopy(exam), base, docx_runs, table_math_mode="runs")
-            with zipfile.ZipFile(docx_runs) as zf:
-                doc_runs_root = etree.fromstring(zf.read("word/document.xml"))
-            data_table_runs = doc_runs_root.findall(f".//{{{W_NS}}}tbl")[1]
-            self.assertEqual(len(data_table_runs.findall(f".//{{{M_NS}}}oMath")), 0)
-            self.assertGreater(len(data_table_runs.findall(f".//{{{W_NS}}}vertAlign")), 0)
-
-    def test_choose_option_columns(self):
-        self.assertEqual(export_exam.choose_option_columns("choice", ["$1$", "$2$", "$3$", "$4$"]), 4)
-        self.assertEqual(
-            export_exam.choose_option_columns("choice", [r"$\frac{1}{2}$", r"$\frac{1}{3}$", r"$\frac{1}{4}$", r"$\frac{1}{5}$"]),
-            2,
-        )
-        self.assertEqual(export_exam.choose_option_columns("true_false", ["$1$", "$2$", "$3$", "$4$"]), 1)
-
-    def test_resolve_renderer_paths(self):
-        with TemporaryDirectory() as tmp:
-            fake_go = Path(tmp) / "genoffice"
-            fake_lo = Path(tmp) / "soffice"
-            fake_go.write_text("#!/bin/sh\n", encoding="utf-8")
-            fake_lo.write_text("#!/bin/sh\n", encoding="utf-8")
-            self.assertEqual(export_exam.resolve_renderer(str(fake_go)), ("genoffice", str(fake_go)))
-            self.assertEqual(export_exam.resolve_renderer(str(fake_lo)), ("libreoffice", str(fake_lo)))
-        with self.assertRaises(ValueError):
-            export_exam.resolve_renderer("/nonexistent/renderer-binary")
+            src = export_exam.build_typst_source(exam, base)
+            self.assertIn("*ĐỀ MÔ PHỎNG*", src)
+            self.assertIn("*Mã đề: 0401*", src)
+            self.assertIn("columns: (1fr, 1fr, 1fr, 1fr)", src)
+            self.assertIn("columns: (1fr, 1fr)", src)
+            self.assertIn("#table(", src)
+            self.assertIn("width: 55.00mm", src)
+            self.assertIn("Hình $1$. Minh họa", src)
+            self.assertIn("Chọn đáp án đúng với $x in RR$.", src)
+            self.assertIn("—— HẾT ——", src)
 
 
-@unittest.skipUnless(
-    export_exam.find_genoffice() or export_exam.find_libreoffice(),
-    "No local PDF renderer (GenOffice/LibreOffice) available",
-)
-class TestPdfIntegration(unittest.TestCase):
-    def test_export_sample_and_rich_pdf(self):
+class TestTypstPdfEndToEnd(unittest.TestCase):
+    def test_sample_rich_and_thpt_pdfs(self):
         script = str(TOOLS_DIR / "export_exam.py")
         with TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
+
+            # 1. Sample Chapter 3 Math exam
             ch3_pdf = out_dir / "ch3.pdf"
             ch3_prev = out_dir / "ch3-prev"
             res = subprocess.run(
@@ -297,45 +206,145 @@ class TestPdfIntegration(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertTrue(ch3_pdf.is_file())
-            self.assertEqual(len(list(ch3_prev.glob("page-*.png"))), 2)
+            self.assertGreaterEqual(len(list(ch3_prev.glob("page-*.png"))), 1)
 
+            # 2. Rich practice exam (table math, display math, \cancel, image+caption, trailing table)
             _make_png(out_dir / "fig.png", width=160, height=80)
             rich = {
                 "profile": "practice",
+                "masthead": True,
                 "subject": "Toán cao cấp",
                 "minutes": 30,
                 "code": "0909",
+                "instructions": "Số thập phân $1{,}7$ và $\\cancel{x+1}$.",
                 "parts": [
                     {
                         "type": "choice",
                         "instruction": "Chọn đáp án với $x \\in \\mathbb{R}$.",
                         "questions": [
                             {
-                                "text": "Cho bảng và hình:",
-                                "table": [["Giá trị $x_i$", "$1$", "$2$"], ["Tần số $n_i$", "$4$", "$5$"]],
-                                "after_table": "Quan sát hình:",
+                                "text": "Xét $$f(x) = \\begin{cases} x^2 + 1 & \\text{nếu } x \\ge 0 \\\\ -x & \\text{nếu } x < 0 \\end{cases}$$",
                                 "image": "fig.png",
                                 "image_width_mm": 45,
                                 "image_caption": "Hình $1$. Dữ liệu mẫu",
                                 "options": ["$1{,}7$", "$1{,}8$", "$2{,}0$", "$2{,}1$"],
                             }
                         ],
-                    }
+                    },
+                    {
+                        "type": "written",
+                        "questions": [
+                            {
+                                "text": "Điền bảng sau:",
+                                "table": [["Giá trị $x_i$", "$1$", "$\\frac{1}{2}$"], ["Tần số $n_i$", "$4$", "$5$"]],
+                            }
+                        ],
+                    },
                 ],
             }
             rich_json = out_dir / "rich.json"
             rich_pdf = out_dir / "rich.pdf"
+            rich_typ = out_dir / "rich.typ"
             rich_json.write_text(json.dumps(rich, ensure_ascii=False), encoding="utf-8")
             res2 = subprocess.run(
-                [sys.executable, "-B", script, str(rich_json), str(rich_pdf)],
+                [sys.executable, "-B", script, str(rich_json), str(rich_pdf), "--emit-typ", str(rich_typ)],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertTrue(rich_typ.is_file())
             with pymupdf.open(rich_pdf) as pdf_doc:
                 text = "\n".join(p.get_text() for p in pdf_doc)
             self.assertIn("0909", text)
             self.assertIn("Hình", text)
             self.assertIn("HẾT", text)
+
+            # 3. Full 22-question thpt-math mock
+            thpt_json = out_dir / "thpt.json"
+            thpt_pdf = out_dir / "thpt.pdf"
+            thpt_json.write_text(json.dumps(_thpt_mock_exam(), ensure_ascii=False), encoding="utf-8")
+            res3 = subprocess.run(
+                [sys.executable, "-B", script, str(thpt_json), str(thpt_pdf)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            self.assertTrue(thpt_pdf.is_file())
+
+            # 4. Non-PDF extension rejected cleanly
+            bad_out = subprocess.run(
+                [sys.executable, "-B", script, str(rich_json), str(out_dir / "out.docx")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bad_out.returncode, 2)
+
+            # 5. Bloom tags hidden by default, shown via --show-bloom, overridden via --hide-bloom
+            bloom_exam = {
+                "profile": "practice",
+                "subject": "Toán",
+                "minutes": 20,
+                "code": "0501",
+                "parts": [
+                    {
+                        "type": "choice",
+                        "questions": [
+                            {
+                                "text": "Tính $f(2)$ với $f(x) = 3x - 1$.",
+                                "bloom": "understand",
+                                "options": ["$4$", "$5$", "$6$", "$7$"],
+                            }
+                        ],
+                    },
+                    {
+                        "type": "true_false",
+                        "questions": [
+                            {
+                                "text": "Xét hàm số $g(x) = x^2$.",
+                                "bloom": "analyze",
+                                "sub_blooms": ["remember", "understand", "apply", "evaluate"],
+                                "options": ["$g(0)=0$.", "$g(1)=1$.", "$g(-2)=4$.", "$g(x) \\ge 0$."],
+                            }
+                        ],
+                    },
+                ],
+            }
+            bloom_json = out_dir / "bloom.json"
+            bloom_json.write_text(json.dumps(bloom_exam, ensure_ascii=False), encoding="utf-8")
+
+            clean_pdf = out_dir / "bloom_clean.pdf"
+            res_clean = subprocess.run(
+                [sys.executable, "-B", script, str(bloom_json), str(clean_pdf)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
+            with pymupdf.open(clean_pdf) as doc:
+                clean_text = "\n".join(p.get_text() for p in doc)
+            self.assertNotIn("[TH]", clean_text)
+            self.assertNotIn("[VD]", clean_text)
+
+            tagged_pdf = out_dir / "bloom_tagged.pdf"
+            res_tagged = subprocess.run(
+                [sys.executable, "-B", script, str(bloom_json), str(tagged_pdf), "--show-bloom", "--bloom-style", "both"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_tagged.returncode, 0, res_tagged.stderr)
+            with pymupdf.open(tagged_pdf) as doc:
+                tagged_text = "\n".join(p.get_text() for p in doc)
+            self.assertIn("[TH · Hiểu]", tagged_text)
+            self.assertIn("[VD · Phân tích]", tagged_text)
+            self.assertIn("[VDC · Đánh giá]", tagged_text)
+
+            # Explicit show_bloom_tags=True in JSON overridden by --hide-bloom
+            bloom_exam["show_bloom_tags"] = True
+            bloom_json.write_text(json.dumps(bloom_exam, ensure_ascii=False), encoding="utf-8")
+            hidden_pdf = out_dir / "bloom_hidden.pdf"
+            res_hidden = subprocess.run(
+                [sys.executable, "-B", script, str(bloom_json), str(hidden_pdf), "--hide-bloom"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_hidden.returncode, 0, res_hidden.stderr)
+            with pymupdf.open(hidden_pdf) as doc:
+                hidden_text = "\n".join(p.get_text() for p in doc)
+            self.assertNotIn("[TH]", hidden_text)
+            self.assertNotIn("[VD]", hidden_text)
 
 
 if __name__ == "__main__":

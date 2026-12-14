@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "blueprint.schema.json",
+  "title": "Bloom Exam Specification Blueprint",
+  "description": "Schema ma trận đặc tả đề thi theo thang đo mức độ tư duy Bloom (6 bậc cải tiến ánh xạ 2 chiều sang 4 mức VN NB/TH/VD/VDC) cho tools/validate_blueprint.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject", "minutes", "parts"],
+  "properties": {
+    "profile": {
+      "type": "string",
+      "enum": ["practice", "thpt-math"],
+      "default": "practice",
+      "description": "Cấu hình đề thi tương ứng với exam.schema.json."
+    },
+    "title": {
+      "type": "string",
+      "description": "Tiêu đề đề thi hoặc chuyên đề."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Tên môn học (Toán, Phân tích thống kê dữ liệu, Vật lí, Hóa học, Sinh học...)."
+    },
+    "minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Thời gian làm bài (phút)."
+    },
+    "bloom_scale": {
+      "type": "string",
+      "enum": ["both", "bloom6", "vn4"],
+      "default": "both",
+      "description": "Thang hiển thị ưu tiên trong báo cáo ma trận."
+    },
+    "target_distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Mục tiêu số lượng câu theo 6 bậc Bloom (bloom6) và/hoặc 4 mức Việt Nam (vn4).",
+      "properties": {
+        "bloom6": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "remember": { "type": "integer", "minimum": 0 },
+            "understand": { "type": "integer", "minimum": 0 },
+            "apply": { "type": "integer", "minimum": 0 },
+            "analyze": { "type": "integer", "minimum": 0 },
+            "evaluate": { "type": "integer", "minimum": 0 },
+            "create": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "vn4": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "NB": { "type": "integer", "minimum": 0 },
+            "TH": { "type": "integer", "minimum": 0 },
+            "VD": { "type": "integer", "minimum": 0 },
+            "VDC": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/blueprintPart"
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "profile": { "const": "thpt-math" }
+    },
+    "required": ["profile"]
+  },
+  "then": {
+    "properties": {
+      "minutes": { "const": 90 },
+      "parts": {
+        "type": "array",
+        "minItems": 3,
+        "maxItems": 3,
+        "prefixItems": [
+          {
+            "properties": {
+              "type": { "const": "choice" },
+              "slots": { "minItems": 12, "maxItems": 12 }
+            }
+          },
+          {
+            "properties": {
+              "type": { "const": "true_false" },
+              "slots": { "minItems": 4, "maxItems": 4 }
+            }
+          },
+          {
+            "properties": {
+              "type": { "const": "short" },
+              "slots": { "minItems": 6, "maxItems": 6 }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "bloomLevel": {
+      "type": "string",
+      "enum": ["remember", "understand", "apply", "analyze", "evaluate", "create"]
+    },
+    "vnLevel": {
+      "type": "string",
+      "enum": ["NB", "TH", "VD", "VDC"]
+    },
+    "blueprintPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "slots"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["choice", "true_false", "short", "written"]
+        },
+        "slots": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/slot"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": { "enum": ["choice", "short", "written"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "slots": {
+                "items": {
+                  "not": { "required": ["sub_blooms"] }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "bloom"],
+      "properties": {
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Chủ đề hoặc mục kiến thức cần kiểm tra."
+        },
+        "bloom": {
+          "$ref": "#/$defs/bloomLevel",
+          "description": "Bậc tư duy Bloom cải tiến của câu hỏi."
+        },
+        "vn_level": {
+          "$ref": "#/$defs/vnLevel",
+          "description": "Mức độ tương ứng theo hệ Việt Nam (tự động suy từ bloom nếu bỏ trống; kiểm tra nhất quán nếu khai báo)."
+        },
+        "sub_blooms": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/bloomLevel" },
+          "description": "Chỉ dùng cho phần true_false: bậc Bloom của 4 ý a), b), c), d)."
+        },
+        "objective": {
+          "type": "string",
+          "description": "Năng lực hoặc thao tác cụ thể cần đo."
+        },
+        "context": {
+          "type": "string",
+          "description": "Bối cảnh thực tiễn áp dụng kiến thức (khuyến nghị mạnh cho mức VD để giấu công thức và bắt buộc cho mức VDC)."
+        },
+        "vdc_type": {
+          "type": "string",
+          "enum": ["computational", "creative_method"],
+          "description": "Chỉ dùng cho mức VDC (evaluate/create): phân loại khó về mặt thời gian tính toán (computational) hay khó về mặt phương pháp đòi hỏi sáng tạo (creative_method)."
+        },
+        "source_ref": {
+          "type": "string",
+          "description": "Vị trí đối chiếu trong tài liệu nguồn (chương, mục, trang in hoặc số slide)."
+        }
+      }
+    }
+  }
+}

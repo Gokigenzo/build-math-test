@@ -36,6 +36,21 @@
       "type": "string",
       "description": "Hướng dẫn hoặc quy ước chung ở đầu đề (hỗ trợ LaTeX)."
     },
+    "masthead": {
+      "type": "boolean",
+      "description": "Bật tiêu đề 2 cột 'ĐỀ MÔ PHỎNG | KỲ THI TỐT NGHIỆP THPT' cho đề luyện hoặc đề mô phỏng các môn ngoài Toán."
+    },
+    "show_bloom_tags": {
+      "type": "boolean",
+      "default": false,
+      "description": "Hiển thị nhãn mức độ tư duy Bloom trên PDF đề luyện (mặc định false để giữ sạch đề phát thí sinh)."
+    },
+    "bloom_label_style": {
+      "type": "string",
+      "enum": ["vn4", "bloom6", "both"],
+      "default": "vn4",
+      "description": "Kiểu nhãn khi bật show_bloom_tags: vn4 ([TH]), bloom6 ([Hiểu]), both ([TH · Hiểu])."
+    },
     "parts": {
       "type": "array",
       "minItems": 1,
@@ -104,6 +119,22 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": { "enum": ["choice", "short", "written"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "questions": {
+                "items": {
+                  "not": { "required": ["sub_blooms"] }
+                }
+              }
+            }
+          }
+        },
         {
           "if": {
             "properties": {
@@ -198,6 +229,21 @@
         "image_caption": {
           "type": "string",
           "description": "Chú thích in nghiêng bên dưới ảnh (hỗ trợ LaTeX inline)."
+        },
+        "bloom": {
+          "type": "string",
+          "enum": ["remember", "understand", "apply", "analyze", "evaluate", "create"],
+          "description": "Nhãn mức độ tư duy Bloom cải tiến của câu hỏi (mặc định không in lên PDF trừ khi bật show_bloom_tags hoặc --show-bloom)."
+        },
+        "sub_blooms": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "enum": ["remember", "understand", "apply", "analyze", "evaluate", "create"]
+          },
+          "description": "Chỉ dùng cho câu true_false: nhãn bậc Bloom của 4 ý a), b), c), d)."
         }
       },
       "dependentRequired": {

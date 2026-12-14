@@ -1,26 +1,25 @@
-"""Create a printable practice exam from UTF-8 JSON."""
+"""Create a printable practice exam PDF from UTF-8 JSON using Typst."""
 import argparse
 import json
-import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pymupdf
-from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Mm, Pt, RGBColor
+import typst
 
-from math_omml import (
+from bloom_taxonomy import (
+    BLOOM_LABEL_STYLES,
+    format_bloom_tag,
+    validate_bloom_level,
+    validate_bloom_style,
+    validate_sub_blooms,
+)
+from math_typst import (
     approx_visual_length,
-    latex_to_omml,
-    latex_to_omml_para,
-    latex_to_styled_runs,
+    escape_typst_text,
+    render_inline_markup,
     split_math_segments,
 )
 
@@ -31,88 +30,6 @@ FORMATS = {
     "short": ("Trắc nghiệm trả lời ngắn", "Ghi kết quả cho mỗi câu."),
     "written": ("Tự luận", "Trình bày bài làm theo yêu cầu của từng câu."),
 }
-
-
-def add_text(paragraph, text, *, document=None, allow_display=True):
-    segments = split_math_segments(text)
-    has_content = bool(paragraph.text) or len(paragraph._p) > 0
-    for idx, (kind, content) in enumerate(segments):
-        if kind == "text":
-            chunk = content
-            if allow_display and document is not None:
-                if idx + 1 < len(segments) and segments[idx + 1][0] == "display":
-                    chunk = chunk.rstrip()
-                if idx > 0 and segments[idx - 1][0] == "display":
-                    chunk = chunk.lstrip()
-            if chunk:
-                paragraph.add_run(chunk)
-                has_content = True
-        elif kind == "display" and allow_display and document is not None:
-            if has_content:
-                paragraph.paragraph_format.keep_with_next = True
-            math_para = document.add_paragraph()
-            math_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            math_para.paragraph_format.space_before = Pt(3)
-            math_para.paragraph_format.space_after = Pt(3)
-            math_para._p.append(latex_to_omml_para(content, align="center", strict=True))
-            has_trailing = any(
-                k != "text" or v.strip()
-                for k, v in segments[idx + 1:]
-            )
-            if has_trailing:
-                math_para.paragraph_format.keep_with_next = True
-                paragraph = document.add_paragraph()
-                has_content = False
-            else:
-                paragraph = math_para
-                has_content = True
-        else:
-            paragraph._p.append(latex_to_omml(content, strict=True))
-            has_content = True
-    return paragraph
-
-
-def add_table_cell_text(paragraph, text, *, mode="omml"):
-    if mode == "omml":
-        add_text(paragraph, text, allow_display=False)
-        return
-    for kind, content in split_math_segments(text):
-        if kind == "text":
-            if content:
-                paragraph.add_run(content)
-        else:
-            for run_text, italic, script in latex_to_styled_runs(content):
-                run = paragraph.add_run(run_text)
-                run.italic = italic
-                if script == "sub":
-                    run.font.subscript = True
-                elif script == "sup":
-                    run.font.superscript = True
-
-
-def configure_style_font(style, font_name="Times New Roman", size_pt=12):
-    style.font.name = font_name
-    style.font.size = Pt(size_pt)
-    style.font.color.rgb = RGBColor(0, 0, 0)
-    rpr = style.element.get_or_add_rPr()
-    rfonts = rpr.find(qn("w:rFonts"))
-    if rfonts is None:
-        rfonts = OxmlElement("w:rFonts")
-        rpr.insert(0, rfonts)
-    for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
-        rfonts.attrib.pop(qn(attr), None)
-    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
-        rfonts.set(qn(attr), font_name)
-    color_el = rpr.find(qn("w:color"))
-    if color_el is not None:
-        for attr in ("w:themeColor", "w:themeShade", "w:themeTint"):
-            color_el.attrib.pop(qn(attr), None)
-    half_pt = str(int(round(size_pt * 2)))
-    sz_cs = rpr.find(qn("w:szCs"))
-    if sz_cs is None:
-        sz_cs = OxmlElement("w:szCs")
-        rpr.append(sz_cs)
-    sz_cs.set(qn("w:val"), half_pt)
 
 
 def _require_non_empty_str(value, location):
@@ -130,6 +47,15 @@ def validate_exam(exam, base):
     minutes = exam.get("minutes")
     if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes <= 0:
         raise ValueError("Trường 'minutes' phải là số nguyên dương.")
+    masthead = exam.get("masthead")
+    if masthead is not None and not isinstance(masthead, bool):
+        raise ValueError("Trường 'masthead' phải là boolean.")
+    show_bloom_tags = exam.get("show_bloom_tags")
+    if show_bloom_tags is not None and not isinstance(show_bloom_tags, bool):
+        raise ValueError("Trường 'show_bloom_tags' phải là boolean.")
+    bloom_label_style = exam.get("bloom_label_style")
+    if bloom_label_style is not None:
+        validate_bloom_style(bloom_label_style)
     for opt_key in ("title", "code", "instructions"):
         val = exam.get(opt_key)
         if val is not None and not isinstance(val, str):
@@ -145,7 +71,9 @@ def validate_exam(exam, base):
             raise ValueError(f"Phần {heading} phải là một đối tượng JSON.")
         kind = part.get("type")
         if not isinstance(kind, str) or kind not in FORMATS:
-            raise ValueError(f"Phần {heading}: loại câu hỏi không hợp lệ ({kind!r}). Hợp lệ: {', '.join(FORMATS)}.")
+            raise ValueError(
+                f"Phần {heading}: loại câu hỏi không hợp lệ ({kind!r}). Hợp lệ: {', '.join(FORMATS)}."
+            )
         part_instr = part.get("instruction")
         if part_instr is not None and not isinstance(part_instr, str):
             raise ValueError(f"Phần {heading}: trường 'instruction' phải là chuỗi.")
@@ -189,7 +117,9 @@ def validate_exam(exam, base):
                 if not isinstance(after_table, str):
                     raise ValueError(f"Phần {heading}, câu {number}: 'after_table' phải là chuỗi.")
                 if table is None:
-                    raise ValueError(f"Phần {heading}, câu {number}: không thể dùng 'after_table' khi không có 'table'.")
+                    raise ValueError(
+                        f"Phần {heading}, câu {number}: không thể dùng 'after_table' khi không có 'table'."
+                    )
 
             image = question.get("image")
             if image is not None:
@@ -224,25 +154,23 @@ def validate_exam(exam, base):
                 if not isinstance(image_caption, str):
                     raise ValueError(f"Phần {heading}, câu {number}: 'image_caption' phải là chuỗi.")
 
+            bloom = question.get("bloom")
+            if bloom is not None:
+                validate_bloom_level(bloom, f"Phần {heading}, câu {number}")
+
+            sub_blooms = question.get("sub_blooms")
+            if sub_blooms is not None:
+                if kind != "true_false":
+                    raise ValueError(
+                        f"Phần {heading}, câu {number}: chỉ phần 'true_false' mới được dùng 'sub_blooms'."
+                    )
+                validate_sub_blooms(sub_blooms, f"Phần {heading}, câu {number}")
+
     if profile == "thpt-math":
         if structure != [("choice", 12), ("true_false", 4), ("short", 6)]:
             raise ValueError("Đề mô phỏng Toán THPT cần 12 câu lựa chọn, 4 câu đúng/sai và 6 câu trả lời ngắn.")
         if minutes != 90:
             raise ValueError("Đề mô phỏng Toán THPT có thời gian làm bài 90 phút.")
-
-
-def field(paragraph, name):
-    element = OxmlElement("w:fldSimple")
-    element.set(qn("w:instr"), name)
-    paragraph._p.append(element)
-
-
-def add_centered(document, text, *, bold=False):
-    paragraph = document.add_paragraph()
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    paragraph.add_run(text).bold = bold
-    paragraph.paragraph_format.keep_with_next = True
-    return paragraph
 
 
 def choose_option_columns(kind, options):
@@ -259,30 +187,6 @@ def choose_option_columns(kind, options):
     return 1
 
 
-def add_code_box(document, code):
-    box = document.add_table(rows=1, cols=1)
-    box.alignment = WD_TABLE_ALIGNMENT.RIGHT
-    box.autofit = False
-    cell = box.cell(0, 0)
-    cell.width = Mm(min(60.0, max(32.0, 20.0 + len(code) * 2.5)))
-    borders = OxmlElement("w:tblBorders")
-    for edge in ("top", "left", "bottom", "right"):
-        el = OxmlElement(f"w:{edge}")
-        el.set(qn("w:val"), "single")
-        el.set(qn("w:sz"), "6")
-        el.set(qn("w:space"), "0")
-        el.set(qn("w:color"), "000000")
-        borders.append(el)
-    box._tbl.tblPr.append(borders)
-    p_code = cell.paragraphs[0]
-    p_code.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_code.paragraph_format.space_before = Pt(2)
-    p_code.paragraph_format.space_after = Pt(2)
-    p_code.paragraph_format.keep_with_next = True
-    p_code.add_run(f"Mã đề: {code}").bold = True
-    return box
-
-
 def resolve_image_width_mm(img_path, explicit_mm):
     if explicit_mm is not None:
         return float(explicit_mm)
@@ -296,154 +200,125 @@ def resolve_image_width_mm(img_path, explicit_mm):
     return 90.0
 
 
-def add_questions(document, exam, base, *, table_math_mode="omml"):
+def _typst_string_literal(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def build_typst_source(exam, base, *, image_map=None, show_bloom=None, bloom_style=None):
+    is_mock = exam.get("profile") == "thpt-math"
+    has_masthead = is_mock or bool(exam.get("masthead"))
+    code = exam.get("code")
+    render_bloom = bool(exam.get("show_bloom_tags", False)) if show_bloom is None else bool(show_bloom)
+    effective_bloom_style = bloom_style or exam.get("bloom_label_style") or "vn4"
+    validate_bloom_style(effective_bloom_style)
+
+    footer_suffix = f" – Mã đề {escape_typst_text(code)}" if code else ""
+    lines = [
+        '#set page(',
+        '  paper: "a4",',
+        '  margin: (left: 18mm, right: 18mm, top: 16mm, bottom: 16mm),',
+        '  footer-descent: 8mm,',
+        f'  footer: align(right)[#text(size: 11pt)[Trang #context counter(page).display("1/1", both: true){footer_suffix}]],',
+        ')',
+        '#set text(font: ("Times New Roman", "Liberation Serif", "DejaVu Serif"), size: 12pt, lang: "vi", fill: black)',
+        '#set par(leading: 0.65em, spacing: 0.78em, justify: false)',
+        '',
+    ]
+
+    blocks = ["\n".join(lines)]
+    header_blocks = []
+    if has_masthead:
+        header_blocks.append(
+            '#grid(columns: (1fr, 1fr), align: center, [*ĐỀ MÔ PHỎNG*], [*KỲ THI TỐT NGHIỆP THPT*])'
+        )
+    if not is_mock or exam.get("title"):
+        title = exam.get("title") or "ĐỀ LUYỆN TẬP"
+        header_blocks.append(f'#align(center)[*{escape_typst_text(title)}*]')
+    header_blocks.append(f'#align(center)[*Môn: {escape_typst_text(exam["subject"])}*]')
+
+    timing = f'Thời gian làm bài: {exam["minutes"]} phút'
+    if has_masthead:
+        timing += ', không kể thời gian phát đề'
+    header_blocks.append(f'#align(center)[#emph[{escape_typst_text(timing)}]]')
+    header_blocks.append(
+        'Họ và tên: ..................................... #h(1.5em) Số báo danh: ................'
+    )
+    if code:
+        header_blocks.append(
+            f'#align(right)[#box(stroke: 0.6pt, inset: (x: 8pt, y: 4pt))[*Mã đề: {escape_typst_text(code)}*]]'
+        )
+    if exam.get("instructions"):
+        header_blocks.append(render_inline_markup(exam["instructions"], allow_display=True))
+    blocks.extend(header_blocks)
+
     for heading, part in zip(("I", "II", "III", "IV"), exam["parts"]):
         kind = part["type"]
-        label, instruction = FORMATS[kind]
-        questions = part["questions"]
-        document.add_heading(f"PHẦN {heading}. {label}", level=1)
-        instr_para = document.add_paragraph()
-        instr_para.paragraph_format.keep_with_next = True
-        add_text(instr_para, part.get("instruction") or instruction, document=document, allow_display=False)
-        for number, question in enumerate(questions, 1):
-            paragraph = document.add_paragraph()
-            paragraph.add_run(f"Câu {number}. ").bold = True
-            paragraph = add_text(paragraph, question["text"], document=document)
-            has_trailing_table = False
-            if question.get("table"):
-                rows = question["table"]
-                paragraph.paragraph_format.keep_with_next = True
-                table = document.add_table(rows=len(rows), cols=len(rows[0]))
-                table.style = "Table Grid"
-                for index, (row, values) in enumerate(zip(table.rows, rows)):
-                    row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
-                    if index == 0:
-                        row._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
-                    for cell, value in zip(row.cells, values):
-                        add_table_cell_text(cell.paragraphs[0], value, mode=table_math_mode)
+        label, default_instr = FORMATS[kind]
+        part_instr = render_inline_markup(part.get("instruction") or default_instr, allow_display=False)
+        blocks.append(
+            f'#v(0.45em)#block(sticky: true)[*PHẦN {heading}. {escape_typst_text(label)}* \\ #emph[{part_instr}]]'
+        )
+
+        for number, question in enumerate(part["questions"], 1):
+            q_text = render_inline_markup(question["text"], allow_display=True)
+            bloom_prefix = ""
+            if render_bloom and question.get("bloom"):
+                tag_text = escape_typst_text(format_bloom_tag(question["bloom"], effective_bloom_style))
+                bloom_prefix = f'#text(size: 10pt, fill: luma(85))[{tag_text}] '
+            blocks.append(f'*Câu {number}.* {bloom_prefix}{q_text}')
+
+            if table := question.get("table"):
+                ncols = len(table[0])
+                col_spec = ", ".join(["1fr"] * ncols)
+                header_cells = ", ".join(
+                    f'[{render_inline_markup(cell, allow_display=False)}]'
+                    for cell in table[0]
+                )
+                body_cells = []
+                for row in table[1:]:
+                    for cell in row:
+                        body_cells.append(f'[{render_inline_markup(cell, allow_display=False)}]')
+                body_str = (", " + ", ".join(body_cells)) if body_cells else ""
+                blocks.append(
+                    f'#table(columns: ({col_spec}), stroke: 0.5pt, inset: (x: 6pt, y: 4pt), '
+                    f'table.header({header_cells}){body_str})'
+                )
                 if question.get("after_table"):
-                    paragraph = document.add_paragraph()
-                    paragraph.paragraph_format.space_before = Pt(4)
-                    paragraph = add_text(paragraph, question["after_table"], document=document)
-                else:
-                    has_trailing_table = True
-            options = question.get("options", [])
+                    blocks.append(render_inline_markup(question["after_table"], allow_display=True))
+
             if image := question.get("image"):
-                if has_trailing_table:
-                    for cell in table.rows[-1].cells:
-                        for cell_p in cell.paragraphs:
-                            cell_p.paragraph_format.keep_with_next = True
-                    has_trailing_table = False
-                else:
-                    paragraph.paragraph_format.keep_with_next = True
                 img_path = (base / image).resolve()
-                figure = document.add_paragraph()
-                figure.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 width_mm = resolve_image_width_mm(img_path, question.get("image_width_mm"))
-                figure.add_run().add_picture(str(img_path), width=Mm(width_mm))
-                paragraph = figure
-                if (caption := question.get("image_caption")) and caption.strip():
-                    figure.paragraph_format.keep_with_next = True
-                    cap_para = document.add_paragraph()
-                    cap_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                    cap_para.paragraph_format.space_before = Pt(2)
-                    add_text(cap_para, caption, document=document, allow_display=False)
-                    for run in cap_para.runs:
-                        run.italic = True
-                    paragraph = cap_para
+                rel_img = image_map[image] if (image_map and image in image_map) else image.replace("\\", "/")
+                cap = question.get("image_caption")
+                cap_markup = ""
+                if cap and cap.strip():
+                    cap_markup = f' \\ #v(2pt)#emph[{render_inline_markup(cap, allow_display=False)}]'
+                blocks.append(
+                    f'#block(breakable: false)[#align(center)[#image({_typst_string_literal(rel_img)}, '
+                    f'width: {width_mm:.2f}mm){cap_markup}]]'
+                )
+
+            options = question.get("options", [])
             if options:
-                if has_trailing_table:
-                    for cell in table.rows[-1].cells:
-                        for cell_p in cell.paragraphs:
-                            cell_p.paragraph_format.keep_with_next = True
-                else:
-                    paragraph.paragraph_format.keep_with_next = True
-            keys = ("A.", "B.", "C.", "D.") if kind == "choice" else ("a)", "b)", "c)", "d)")
-            cols = choose_option_columns(kind, options)
-            tab_positions = (Mm(48), Mm(90), Mm(132)) if cols == 4 else ((Mm(90),) if cols == 2 else ())
-            items = list(zip(keys, options))
-            opt_rows = [items[i:i + cols] for i in range(0, len(items), cols)]
-            for row_idx, opt_row in enumerate(opt_rows):
-                paragraph = document.add_paragraph()
-                paragraph.paragraph_format.left_indent = Mm(6)
-                for pos in tab_positions:
-                    paragraph.paragraph_format.tab_stops.add_tab_stop(pos, WD_TAB_ALIGNMENT.LEFT)
-                paragraph.paragraph_format.keep_with_next = row_idx < len(opt_rows) - 1
-                for col_idx, (key, option) in enumerate(opt_row):
-                    if col_idx > 0:
-                        paragraph.add_run("\t")
-                    paragraph.add_run(key + " ").bold = True
-                    add_text(paragraph, option, document=document, allow_display=False)
+                keys = ("A.", "B.", "C.", "D.") if kind == "choice" else ("a)", "b)", "c)", "d)")
+                cols = choose_option_columns(kind, options)
+                col_spec = "1fr," if cols == 1 else ", ".join(["1fr"] * cols)
+                sub_blooms = question.get("sub_blooms") if (render_bloom and kind == "true_false") else None
+                cells = []
+                for idx, (key, opt) in enumerate(zip(keys, options)):
+                    sub_prefix = ""
+                    if sub_blooms and idx < len(sub_blooms):
+                        sub_tag = escape_typst_text(format_bloom_tag(sub_blooms[idx], effective_bloom_style))
+                        sub_prefix = f'#text(size: 9.5pt, fill: luma(85))[{sub_tag}] '
+                    cells.append(f'[*{key}* {sub_prefix}{render_inline_markup(opt, allow_display=False)}]')
+                blocks.append(
+                    f'#pad(left: 6mm)[#grid(columns: ({col_spec}), row-gutter: 0.85em, column-gutter: 0.8em, '
+                    f'{", ".join(cells)})]'
+                )
 
-
-def create_exam(exam, base, output, *, table_math_mode="omml"):
-    validate_exam(exam, base)
-    is_mock = exam.get("profile") == "thpt-math"
-
-    document = Document()
-    section = document.sections[0]
-    section.page_width, section.page_height = Mm(210), Mm(297)
-    section.left_margin = section.right_margin = Mm(18)
-    section.top_margin = section.bottom_margin = Mm(16)
-    section.footer_distance = Mm(8)
-    for name in ("Normal", "Heading 1", "Heading 1 Char"):
-        if name in document.styles:
-            configure_style_font(document.styles[name], font_name="Times New Roman", size_pt=12)
-    normal = document.styles["Normal"].paragraph_format
-    normal.space_after = Pt(4)
-    normal.line_spacing = 1.12
-
-    if is_mock:
-        masthead = document.add_table(rows=1, cols=2)
-        for cell, text in zip(masthead.rows[0].cells, (
-            "ĐỀ MÔ PHỎNG", "KỲ THI TỐT NGHIỆP THPT",
-        )):
-            paragraph = cell.paragraphs[0]
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            paragraph.paragraph_format.keep_with_next = True
-            paragraph.add_run(text).bold = True
-    if not is_mock or exam.get("title"):
-        add_centered(document, exam.get("title") or "ĐỀ LUYỆN TẬP", bold=True)
-    add_centered(document, f'Môn: {exam["subject"]}', bold=True)
-    timing = f'Thời gian làm bài: {exam["minutes"]} phút'
-    if is_mock:
-        timing += ", không kể thời gian phát đề"
-    add_centered(document, timing).runs[0].italic = True
-
-    identity = document.add_paragraph()
-    identity.add_run("Họ và tên: .....................................    Số báo danh: ................")
-    identity.paragraph_format.keep_with_next = True
-    code = exam.get("code")
-    if code:
-        add_code_box(document, code)
-    if exam.get("instructions"):
-        instr = document.add_paragraph()
-        if code:
-            instr.paragraph_format.space_before = Pt(4)
-        add_text(instr, exam["instructions"], document=document)
-
-    footer = section.footer.paragraphs[0]
-    footer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    footer.add_run("Trang ")
-    field(footer, "PAGE")
-    footer.add_run("/")
-    field(footer, "NUMPAGES")
-    if code:
-        footer.add_run(f" – Mã đề {code}")
-
-    add_questions(document, exam, base, table_math_mode=table_math_mode)
-    end = document.add_paragraph()
-    end.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    end.paragraph_format.space_before = Pt(8)
-    end.add_run("—— HẾT ——").bold = True
-    body_blocks = [el for el in document.element.body if el.tag.endswith(("}p", "}tbl"))]
-    if len(body_blocks) >= 2 and body_blocks[-2].tag.endswith("}tbl") and document.tables:
-        for cell in document.tables[-1].rows[-1].cells:
-            for cell_p in cell.paragraphs:
-                cell_p.paragraph_format.keep_with_next = True
-    elif len(document.paragraphs) >= 2:
-        document.paragraphs[-2].paragraph_format.keep_with_next = True
-    document.save(output)
+    blocks.append('#v(0.8em)#align(center)[*—— HẾT ——*]')
+    return "\n\n".join(blocks) + "\n"
 
 
 def inspect_pdf(pdf, exam=None, preview=None):
@@ -494,116 +369,90 @@ def inspect_pdf(pdf, exam=None, preview=None):
         raise ValueError(f"PDF thiếu câu hỏi (tìm thấy {found_questions}/{total_questions}).")
 
 
-def _is_executable_file(path):
-    return path.is_file() and (os.name == "nt" or os.access(path, os.X_OK))
+def compile_exam_pdf(
+    exam,
+    base,
+    output,
+    *,
+    preview=None,
+    emit_typ=None,
+    show_bloom=None,
+    bloom_style=None,
+):
+    validate_exam(exam, base)
+    with TemporaryDirectory(prefix="practice-exam-") as directory:
+        staging = Path(directory)
+        image_map = {}
+        img_counter = 0
+        for part in exam["parts"]:
+            for question in part["questions"]:
+                if img := question.get("image"):
+                    if img not in image_map:
+                        src = (base / img).resolve()
+                        staged_name = f"img_{img_counter}{src.suffix.lower()}"
+                        img_counter += 1
+                        shutil.copy2(src, staging / staged_name)
+                        image_map[img] = staged_name
 
+        typ_source = build_typst_source(
+            exam,
+            base,
+            image_map=image_map,
+            show_bloom=show_bloom,
+            bloom_style=bloom_style,
+        )
+        typ_path = staging / "exam.typ"
+        typ_path.write_text(typ_source, encoding="utf-8")
+        if emit_typ is not None:
+            emit_typ.parent.mkdir(parents=True, exist_ok=True)
+            emit_typ.write_text(typ_source, encoding="utf-8")
 
-def find_genoffice():
-    if found := shutil.which("genoffice"):
-        return found
-    if os.name == "nt":
-        candidates = []
-        for env_key, rel in (
-            ("LOCALAPPDATA", "Programs/GenOffice/resources/cli/genoffice.cmd"),
-            ("ProgramFiles", "GenOffice/resources/cli/genoffice.cmd"),
-        ):
-            if base_dir := os.environ.get(env_key):
-                candidates.append(Path(base_dir) / rel)
-    else:
-        candidates = [
-            Path("/opt/GenOffice/resources/cli/genoffice"),
-            Path("/usr/local/bin/genoffice"),
-            Path.home() / ".local/bin/genoffice",
-        ]
-    for candidate in candidates:
-        if _is_executable_file(candidate):
-            return str(candidate)
-    return None
-
-
-def find_libreoffice():
-    if found := (shutil.which("soffice") or shutil.which("libreoffice")):
-        return found
-    if os.name == "nt":
-        for key in ("ProgramFiles", "ProgramFiles(x86)"):
-            if program_files := os.environ.get(key):
-                candidate = Path(program_files) / "LibreOffice/program/soffice.com"
-                if candidate.is_file():
-                    return str(candidate)
-    return None
-
-
-def resolve_renderer(renderer):
-    if renderer is None:
-        if genoffice := find_genoffice():
-            return "genoffice", genoffice
-        if soffice := find_libreoffice():
-            return "libreoffice", soffice
-        raise ValueError("Cần GenOffice hoặc LibreOffice để xuất PDF.")
-    if renderer == "genoffice":
-        genoffice = find_genoffice()
-        if not genoffice:
-            raise ValueError("Không tìm thấy GenOffice trong PATH hoặc thư mục cài đặt mặc định.")
-        return "genoffice", genoffice
-    if renderer in ("soffice", "libreoffice"):
-        soffice = find_libreoffice()
-        if not soffice:
-            raise ValueError("Không tìm thấy LibreOffice (soffice).")
-        return "libreoffice", soffice
-    candidate = Path(renderer)
-    resolved = str(candidate) if candidate.is_file() else shutil.which(renderer)
-    if not resolved:
-        raise ValueError(f"Không tìm thấy trình kết xuất PDF: {renderer}")
-    engine = "genoffice" if Path(resolved).stem.lower() == "genoffice" else "libreoffice"
-    return engine, resolved
-
-
-def export_pdf(source, engine, binary):
-    """Run a local PDF engine from the skill's export command."""
-    pdf = source.with_suffix(".pdf")
-    if engine == "genoffice":
-        command = [binary, "convert", str(source), "--to", "pdf", "--out", str(pdf)]
-    else:
-        profile = source.parent / "office-profile"
-        command = [
-            binary, f"-env:UserInstallation={profile.as_uri()}", "--headless",
-            "--convert-to", "pdf", "--outdir", str(source.parent), str(source),
-        ]
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=150)
-    if result.returncode or not pdf.is_file():
-        detail = (result.stderr or result.stdout).strip()
-        raise ValueError(f"Kết xuất PDF thất bại ({result.returncode}). {detail}")
-    return pdf
+        pdf_bytes = typst.compile(str(typ_path), root=str(staging))
+        staged_pdf = staging / "exam.pdf"
+        staged_pdf.write_bytes(pdf_bytes)
+        inspect_pdf(staged_pdf, exam=exam, preview=preview)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(pdf_bytes)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--renderer", help="genoffice or path to LibreOffice's soffice")
     parser.add_argument("--preview", type=Path, help="Directory for per-page PNGs")
+    parser.add_argument("--emit-typ", type=Path, help="Optional path to save intermediate Typst source")
+    bloom_group = parser.add_mutually_exclusive_group()
+    bloom_group.add_argument(
+        "--show-bloom",
+        action="store_true",
+        help="Hiển thị nhãn mức độ Bloom trên PDF đề luyện (ghi đè show_bloom_tags trong JSON)",
+    )
+    bloom_group.add_argument(
+        "--hide-bloom",
+        action="store_true",
+        help="Ép ẩn nhãn mức độ Bloom trên PDF phát thí sinh (ghi đè show_bloom_tags trong JSON)",
+    )
+    parser.add_argument(
+        "--bloom-style",
+        choices=BLOOM_LABEL_STYLES,
+        help="Kiểu hiển thị nhãn Bloom khi bật: vn4, bloom6 hoặc both",
+    )
     args = parser.parse_args()
     try:
+        if args.output.suffix.lower() != ".pdf":
+            parser.error("Output must end in .pdf.")
         exam = json.loads(args.input.read_text(encoding="utf-8-sig"))
-        if args.output.suffix.lower() == ".docx":
-            if args.preview or args.renderer:
-                parser.error("--preview and --renderer require PDF output.")
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            create_exam(exam, args.input.parent, args.output)
-        elif args.output.suffix.lower() == ".pdf":
-            engine, binary = resolve_renderer(args.renderer)
-            table_math_mode = "runs" if engine == "genoffice" else "omml"
-            with TemporaryDirectory(prefix="practice-exam-") as directory:
-                staging = Path(directory)
-                docx = staging / args.output.with_suffix(".docx").name
-                create_exam(exam, args.input.parent, docx, table_math_mode=table_math_mode)
-                pdf = export_pdf(docx, engine, binary)
-                inspect_pdf(pdf, exam=exam, preview=args.preview)
-                args.output.parent.mkdir(parents=True, exist_ok=True)
-                args.output.write_bytes(pdf.read_bytes())
-        else:
-            parser.error("Output must end in .pdf or .docx.")
-    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
+        show_bloom = True if args.show_bloom else (False if args.hide_bloom else None)
+        compile_exam_pdf(
+            exam,
+            args.input.parent,
+            args.output,
+            preview=args.preview,
+            emit_typ=args.emit_typ,
+            show_bloom=show_bloom,
+            bloom_style=args.bloom_style,
+        )
+    except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError, RuntimeError) as exc:
         parser.exit(1, f"{exc}\n")
 
 
