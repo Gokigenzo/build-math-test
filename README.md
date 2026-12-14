@@ -21,24 +21,22 @@ Khi yêu cầu các công cụ AI thông thường soạn đề ôn luyện ho�
 
 ## Ví dụ
 
-### Đề luyện mẫu xuất từ JSON sang PDF A4 (`test-chuong-3`)
+### Đề luyện mẫu xuất từ JSON sang PDF A4
 
-Hai ảnh dưới được kết xuất trực tiếp ở 144 DPI từ file PDF thực tế [`test-chuong-3/de-chuong-3.pdf`](test-chuong-3/de-chuong-3.pdf) (đề luyện Chương 3 – Hình học giải tích môn `MAI391`, 35 phút, Mã đề `0301`), dựng tự động từ [`test-chuong-3/de-chuong-3.json`](test-chuong-3/de-chuong-3.json):
+Hai ảnh dưới được kết xuất trực tiếp ở 144 DPI từ một file PDF mẫu (đề luyện Chương 3 – Hình học giải tích môn `MAI391`, 35 phút, Mã đề `0301`), dựng tự động từ tệp JSON đầu vào theo chuẩn `exam.schema.json`:
 
 | Trang 1 — Tiêu đề, Mã đề, Phần I (6 câu), Phần II (1 câu) & Phần III (Câu 1–2) | Trang 2 — Phần III (Câu 3), dòng kết thúc & chân trang |
 | :---: | :---: |
 | ![Đề luyện Chương 3 — Trang 1](docs/images/de-chuong-3-p1.png) | ![Đề luyện Chương 3 — Trang 2](docs/images/de-chuong-3-p2.png) |
 | **Trang 1:** Khổ A4 dọc, font serif 12 pt, khung `Mã đề: 0301` căn phải, phương án A/B/C/D tự chia 4 cột hoặc lưới 2×2 (Câu 4 có phân số), công thức ma trận, chuẩn vectơ và tích phân biên dịch sắc nét bằng Typst. | **Trang 2:** Ma trận đối xứng 2×2 ở Câu 3 Phần III, dấu kết thúc `—— HẾT ——` căn giữa và chân trang `Trang 2/2 – Mã đề 0301` khớp toàn bộ mã đề. |
 
-- **Tệp nguồn & đầu ra mẫu thực tế:** [`de-chuong-3.json`](test-chuong-3/de-chuong-3.json) (JSON đầu vào) · [`de-chuong-3.pdf`](test-chuong-3/de-chuong-3.pdf) (bản PDF A4 để in) · [`dap-an-chuong-3.md`](test-chuong-3/dap-an-chuong-3.md) (đáp án, cách giải & đối chiếu mục/trang giáo trình tách riêng).
-
 <details>
 <summary>Xem cấu trúc tách biệt giữa JSON phát thí sinh và tệp đáp án đối chiếu nguồn</summary>
 
-1. **JSON đầu vào chỉ chứa nội dung cho thí sinh** ([`test-chuong-3/de-chuong-3.json`](test-chuong-3/de-chuong-3.json)):
+1. **JSON đầu vào chỉ chứa nội dung cho thí sinh:**
    - Khai báo `profile: "practice"`, `title`, `subject: "MAI391"`, `minutes: 35`, `code: "0301"` và 3 phần (`choice`, `true_false`, `short`).
    - Toàn bộ công thức dùng LaTeX (`$...$`), không chứa đáp án hay lời giải.
-2. **Tệp đáp án và hướng dẫn chấm tách riêng** ([`test-chuong-3/dap-an-chuong-3.md`](test-chuong-3/dap-an-chuong-3.md)):
+2. **Tệp đáp án và hướng dẫn chấm tách riêng (`.md`):**
    - Ghi rõ thang điểm từng phần (Phần I `0,5 đ/câu`, Phần II `0,25 đ/ý`, Phần III `2 đ/câu`), lời giải từng câu và cột **Mục trong giáo trình** (ví dụ `§3.1, tr. 71–72` đến `§3.9, tr. 91–93`, kèm lưu ý lệch số trang in so với trang file PDF).
 
 </details>
@@ -107,13 +105,13 @@ python -B -m unittest discover -s tests -v
 
 ### Chạy công cụ xuất đề từ CLI
 
-- **Xuất PDF + ảnh PNG xem trước từng trang từ file mẫu có sẵn:**
+- **Xuất PDF + ảnh PNG xem trước từng trang từ tệp JSON đề thi:**
   ```bash
-  python -B tools/export_exam.py test-chuong-3/de-chuong-3.json out/de-chuong-3.pdf --preview out/preview
+  python -B tools/export_exam.py exam.json output/exam.pdf --preview output/preview
   ```
 - **Lưu kèm mã nguồn Typst trung gian (`.typ`) để kiểm tra hoặc tùy biến:**
   ```bash
-  python -B tools/export_exam.py test-chuong-3/de-chuong-3.json out/de-chuong-3.pdf --emit-typ out/de-chuong-3.typ
+  python -B tools/export_exam.py exam.json output/exam.pdf --emit-typ output/exam.typ
   ```
 - **Kiểm tra nhanh bộ chuyển đổi công thức LaTeX sang Typst:**
   ```bash
@@ -180,10 +178,6 @@ build-math-test/
 ├── references/
 │   ├── exam.schema.json                       # JSON Schema Draft 2020-12 cho đầu vào đề thi
 │   └── pdf-export.md                          # Hướng dẫn JSON, cấu hình `practice`/`thpt-math` và lệnh CLI
-├── test-chuong-3/
-│   ├── de-chuong-3.json                       # Dữ liệu JSON mẫu môn MAI391 Chương 3
-│   ├── de-chuong-3.pdf                        # File PDF A4 mẫu
-│   └── dap-an-chuong-3.md                     # Đáp án, lời giải và bảng đối chiếu giáo trình tách riêng
 ├── tests/
 │   ├── __init__.py
 │   ├── test_export_exam.py                    # Kiểm thử validation, Typst markup và tích hợp PDF
@@ -208,16 +202,14 @@ build-math-test/
 
 ## Example
 
-### Sample A4 Printable Exam Export (`test-chuong-3`)
+### Sample A4 Printable Exam Export
 
-The screenshots below are rendered at 144 DPI directly from [`test-chuong-3/de-chuong-3.pdf`](test-chuong-3/de-chuong-3.pdf) (a 35-minute Chapter 3 Analytic Geometry practice test for `MAI391`, Paper Code `0301`), compiled from [`test-chuong-3/de-chuong-3.json`](test-chuong-3/de-chuong-3.json):
+The screenshots below are rendered at 144 DPI directly from a generated sample PDF (a 35-minute Chapter 3 Analytic Geometry practice test for `MAI391`, Paper Code `0301`), compiled from student-facing JSON following `exam.schema.json`:
 
 | Page 1 — Header, Paper Code, Part I (6 MCQs), Part II (1 True/False) & Part III (Q1–Q2) | Page 2 — Part III (Q3), End Marker & Footer |
 | :---: | :---: |
 | ![Chapter 3 Sample Exam — Page 1](docs/images/de-chuong-3-p1.png) | ![Chapter 3 Sample Exam — Page 2](docs/images/de-chuong-3-p2.png) |
 | **Page 1:** Portrait A4, 12 pt serif typography, right-aligned `Mã đề: 0301` box, adaptive 4-column or 2×2 option grids (Q4 with fractions), matrices, vector norms, and definite integrals compiled directly with Typst. | **Page 2:** Symmetric 2×2 matrix in Part III Q3, centered `—— HẾT ——` end marker, and synchronized `Trang 2/2 – Mã đề 0301` footer. |
-
-- **Sample artifacts:** [`de-chuong-3.json`](test-chuong-3/de-chuong-3.json) (student-facing JSON) · [`de-chuong-3.pdf`](test-chuong-3/de-chuong-3.pdf) (printable A4 PDF) · [`dap-an-chuong-3.md`](test-chuong-3/dap-an-chuong-3.md) (separate answer key, worked steps, and textbook section/page traceability).
 
 ## Overview
 
@@ -257,10 +249,10 @@ python -B -m unittest discover -s tests -v
 
 ```bash
 # Export printable A4 PDF + per-page PNG previews
-python -B tools/export_exam.py test-chuong-3/de-chuong-3.json out/de-chuong-3.pdf --preview out/preview
+python -B tools/export_exam.py exam.json output/exam.pdf --preview output/preview
 
 # Also save the intermediate Typst source (.typ)
-python -B tools/export_exam.py test-chuong-3/de-chuong-3.json out/de-chuong-3.pdf --emit-typ out/de-chuong-3.typ
+python -B tools/export_exam.py exam.json output/exam.pdf --emit-typ output/exam.typ
 
 # Verify LaTeX-to-Typst math conversion directly
 python -B tools/math_typst.py --check "\int_{-1}^{1} (1+t)(t+t^2)\,dt = \frac{4}{3}"

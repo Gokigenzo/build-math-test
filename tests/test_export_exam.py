@@ -197,16 +197,51 @@ class TestTypstPdfEndToEnd(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
 
-            # 1. Sample Chapter 3 Math exam
-            ch3_pdf = out_dir / "ch3.pdf"
-            ch3_prev = out_dir / "ch3-prev"
+            # 1. Self-contained multi-part practice exam (choice + true_false + short)
+            sample_exam = {
+                "profile": "practice",
+                "title": "ĐỀ LUYỆN TẬP",
+                "subject": "Toán giải tích",
+                "minutes": 35,
+                "code": "0301",
+                "parts": [
+                    {
+                        "type": "choice",
+                        "questions": [
+                            {
+                                "text": "Tính tích phân $\\int_0^1 x^2\\,dx$.",
+                                "options": ["$\\frac{1}{2}$", "$\\frac{1}{3}$", "$\\frac{1}{4}$", "$1$"],
+                            }
+                        ],
+                    },
+                    {
+                        "type": "true_false",
+                        "questions": [
+                            {
+                                "text": "Cho ma trận $A = \\begin{pmatrix} 1 & 2 \\\\ 2 & 4 \\end{pmatrix}$.",
+                                "options": ["$\\det(A) = 0$", "$A$ đối xứng", "$\\operatorname{tr}(A) = 5$", "$A$ khả nghịch"],
+                            }
+                        ],
+                    },
+                    {
+                        "type": "short",
+                        "questions": [
+                            {"text": "Tìm chuẩn Euclid $\\|v\\|_2$ của vectơ $v = (3, 4)$."}
+                        ],
+                    },
+                ],
+            }
+            sample_json = out_dir / "sample.json"
+            sample_json.write_text(json.dumps(sample_exam, ensure_ascii=False), encoding="utf-8")
+            sample_pdf = out_dir / "sample.pdf"
+            sample_prev = out_dir / "sample-prev"
             res = subprocess.run(
-                [sys.executable, "-B", script, str(ROOT / "test-chuong-3/de-chuong-3.json"), str(ch3_pdf), "--preview", str(ch3_prev)],
+                [sys.executable, "-B", script, str(sample_json), str(sample_pdf), "--preview", str(sample_prev)],
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertTrue(ch3_pdf.is_file())
-            self.assertGreaterEqual(len(list(ch3_prev.glob("page-*.png"))), 1)
+            self.assertTrue(sample_pdf.is_file())
+            self.assertGreaterEqual(len(list(sample_prev.glob("page-*.png"))), 1)
 
             # 2. Rich practice exam (table math, display math, \cancel, image+caption, trailing table)
             _make_png(out_dir / "fig.png", width=160, height=80)
