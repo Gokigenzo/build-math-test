@@ -1,4 +1,4 @@
 interface:
-  display_name: "Tạo đề luyện từ tài liệu"
-  short_description: "Tạo đề luyện và xuất tệp PDF kèm đáp án riêng"
-  default_prompt: "Tạo đề luyện từ tài liệu tôi cung cấp, chạy công cụ xuất PDF và gửi liên kết đến tệp đề cùng đáp án riêng."
+  display_name: "Practice Exam Builder"
+  short_description: "Build calculation-first STEM exams as A4 PDFs with separate answer keys"
+  default_prompt: "Create a calculation-first practice exam from my attached material, export an A4 PDF via the built-in Typst tool, and provide links to the PDF and separate answer key."
